@@ -25,8 +25,8 @@ leave it where the sticker should go:
 
 ```toml
 [keybindings]
-"mod+shift+s" = "spawn driftwm-stickers"
-"mod+shift+x" = "spawn driftwm-stickers remove"
+"mod+s" = "spawn driftwm-stickers"
+"mod+x" = "spawn driftwm-stickers remove"
 ```
 
 Stickers are PNG or JPEG files in `~/.local/share/driftwm-stickers/` (override
