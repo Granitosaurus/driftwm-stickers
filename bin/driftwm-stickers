@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# driftwm-stickers: drop image stickers onto the driftwm canvas as decals.
+#
+#   driftwm-stickers [pick]       choose a sticker from a menu, drop it under the pointer
+#   driftwm-stickers add FILE     drop FILE under the pointer
+#   driftwm-stickers remove       remove the topmost sticker under the pointer
+#   driftwm-stickers remove --pick  choose a placed sticker to remove
+#   driftwm-stickers list         print placed stickers
+#   driftwm-stickers dirs         print the folders stickers are read from
+#
+# Stickers are PNG/JPEG files in $DRIFTWM_STICKERS_DIR (default
+# ~/.local/share/driftwm-stickers), then in the presets shipped with the package.
+# A user sticker hides a preset with the same name. Every sticker is sized so its
+# longest side is $DRIFTWM_STICKERS_SIZE canvas units (default 256).
+#
+# The menu is wofi with image previews. Set DRIFTWM_STICKERS_MENU to any command
+# that reads one name per line on stdin and prints the choice (fuzzel --dmenu,
+# rofi -dmenu, ...) to use another; previews are wofi-only.
+set -euo pipefail
+
+SIZE=${DRIFTWM_STICKERS_SIZE:-256}
+USER_DIR=${DRIFTWM_STICKERS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/driftwm-stickers}
+PRESET_DIR=${DRIFTWM_STICKERS_PRESETS:-}
+
+die() {
+  echo "driftwm-stickers: $*" >&2
+  command -v notify-send >/dev/null 2>&1 && notify-send -u low "driftwm-stickers" "$*" || true
+  exit 1
+}
+
+dirs() {
+  local d
+  for d in "$USER_DIR" "$PRESET_DIR"; do
+    if [ -n "$d" ] && [ -d "$d" ]; then echo "$d"; fi
+  done
+}
+
+declare -A STICKER_PATH
+STICKER_ORDER=()
+
+# Fill STICKER_PATH (name -> file) and STICKER_ORDER, user folder first so its
+# stickers win a name clash with a preset.
+load_stickers() {
+  local dir file name
+  while IFS= read -r dir; do
+    while IFS= read -r -d '' file; do
+      name=${file#"$dir"/}
+      name=${name%.*}
+      if [ -z "${STICKER_PATH[$name]:-}" ]; then
+        STICKER_PATH[$name]=$file
+        STICKER_ORDER+=("$name")
+      fi
+    done < <(find -L "$dir" -maxdepth 3 -type f \
+      \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) -print0 | sort -z)
+  done < <(dirs)
+}
+
+# menu PROMPT < lines "name<TAB>image-path"; prints the chosen name, or nothing
+# when the menu is dismissed.
+menu() {
+  local prompt=$1 choice
+  if [ -n "${DRIFTWM_STICKERS_MENU:-}" ]; then
+    choice=$(cut -f1 | $DRIFTWM_STICKERS_MENU) || true
+  else
+    choice=$(awk -F'\t' '{ printf "img:%s:text:%s\n", $2, $1 }' |
+      wofi --dmenu --allow-images --prompt "$prompt" --cache-file /dev/null) || true
+    # wofi may hand back the whole `img:...:text:name` line.
+    choice=${choice##*text:}
+  fi
+  printf '%s\n' "$choice"
+}
+
+drop() {
+  local file=$1
+  [ -f "$file" ] || die "no such file: $file"
+  file=$(realpath "$file")
+  driftwm msg decal add "$file" --fit "$SIZE" >/dev/null || die "driftwm refused $file"
+}
+
+cmd_pick() {
+  load_stickers
+  [ "${#STICKER_ORDER[@]}" -gt 0 ] || die "no stickers found; put PNGs in $USER_DIR"
+  local name
+  name=$(for name in "${STICKER_ORDER[@]}"; do
+    printf '%s\t%s\n' "$name" "${STICKER_PATH[$name]}"
+  done | menu sticker)
+  [ -n "$name" ] || exit 0
+  [ -n "${STICKER_PATH[$name]:-}" ] || die "no sticker named '$name'"
+  drop "${STICKER_PATH[$name]}"
+}
+
+cmd_remove() {
+  if [ "${1:-}" != "--pick" ]; then
+    driftwm msg decal remove >/dev/null || die "no sticker under the pointer"
+    return
+  fi
+  local rows choice id
+  rows=$(driftwm msg --json decal list |
+    jq -r '.Ok.Decals[] | "\(.id): \(.path | split("/") | last)\t\(.path)"')
+  [ -n "$rows" ] || die "no stickers placed"
+  choice=$(printf '%s\n' "$rows" | menu remove)
+  [ -n "$choice" ] || exit 0
+  id=${choice%%:*}
+  driftwm msg decal remove "$id" >/dev/null
+}
+
+case "${1:-pick}" in
+  pick) cmd_pick ;;
+  add) [ -n "${2:-}" ] || die "usage: driftwm-stickers add FILE"; drop "$2" ;;
+  remove) shift; cmd_remove "$@" ;;
+  list) driftwm msg decal list ;;
+  dirs) dirs ;;
+  -h | --help | help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command '$1' (try --help)" ;;
+esac
