@@ -6,6 +6,7 @@
 #   driftwm-stickers add FILE     drop FILE under the pointer
 #   driftwm-stickers remove       remove the topmost sticker under the pointer
 #   driftwm-stickers remove --pick  choose a placed sticker to remove
+#   driftwm-stickers flip         mirror the topmost sticker under the pointer (again to undo)
 #   driftwm-stickers list         print placed stickers
 #   driftwm-stickers dirs         print the folders stickers are read from
 #
@@ -120,8 +121,9 @@ case "${1:-pick}" in
   pick) cmd_pick ;;
   add) [ -n "${2:-}" ] || die "usage: driftwm-stickers add FILE"; drop "$2" ;;
   remove) shift; cmd_remove "$@" ;;
+  flip) driftwm msg decal flip >/dev/null || die "no sticker under the pointer" ;;
   list) driftwm msg decal list ;;
   dirs) dirs ;;
-  -h | --help | help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help | help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1' (try --help)" ;;
 esac

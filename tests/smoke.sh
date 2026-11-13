@@ -62,6 +62,9 @@ grep -qx "msg decal add $tmp/user/mine.png --fit 256" "$CALLS" || fail "add drop
 reset; "$stickers" remove
 grep -qx "msg decal remove" "$CALLS" || fail "remove hits the sticker under the pointer"
 
+reset; "$stickers" flip
+grep -qx "msg decal flip" "$CALLS" || fail "flip mirrors the sticker under the pointer: $(cat "$CALLS")"
+
 cat >"$tmp/list.json" <<'JSON'
 {"Ok":{"Decals":[{"id":4,"path":"/x/rocket.png","position":[0,0],"scale":1},{"id":9,"path":"/x/moon.png","position":[0,0],"scale":1}]}}
 JSON

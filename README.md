@@ -19,6 +19,7 @@ driftwm-stickers            # menu with previews, drops the choice where the poi
 driftwm-stickers add FILE   # drop a specific image
 driftwm-stickers remove     # remove the topmost sticker under the pointer
 driftwm-stickers remove --pick   # choose one to remove from a menu
+driftwm-stickers flip       # mirror the sticker under the pointer (again to undo)
 driftwm-stickers list
 ```
 
@@ -29,6 +30,7 @@ when the menu opens, so aim first, then pick with the mouse or keyboard:
 [keybindings]
 "mod+s" = "spawn driftwm-stickers"
 "mod+x" = "spawn driftwm-stickers remove"
+"mod+z" = "spawn driftwm-stickers flip"
 ```
 
 Stickers are PNG or JPEG files in `~/.local/share/driftwm-stickers/` (override
