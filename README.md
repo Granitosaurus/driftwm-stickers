@@ -8,20 +8,22 @@ coordinate, below every window. It can't be dragged, snapped or tiled, stays out
 of Alt-Tab, and survives restarts. This repo is the thin layer on top: a menu to
 choose a sticker, preset images, and (later) generating new ones from a prompt.
 It needs a driftwm with `msg decal` (branch `decals` in the
-[Granitosaurus fork](https://github.com/Granitosaurus/driftwm)).
+[Granitosaurus fork](https://github.com/Granitosaurus/driftwm)). Placing where
+the pointer was when the menu opened needs `msg pointer` (branch `decals-move`);
+without it the sticker lands under the pointer after you choose.
 
 ## Use
 
 ```
-driftwm-stickers            # menu with previews, drops the choice under the pointer
+driftwm-stickers            # menu with previews, drops the choice where the pointer was
 driftwm-stickers add FILE   # drop a specific image
 driftwm-stickers remove     # remove the topmost sticker under the pointer
 driftwm-stickers remove --pick   # choose one to remove from a menu
 driftwm-stickers list
 ```
 
-Bind it in `~/.config/driftwm/config.toml`. The pointer is the drop point, so
-leave it where the sticker should go:
+Bind it in `~/.config/driftwm/config.toml`. The drop point is the pointer's spot
+when the menu opens, so aim first, then pick with the mouse or keyboard:
 
 ```toml
 [keybindings]

@@ -16,10 +16,12 @@ echo "not an image" >"$tmp/user/notes.txt"
 echo "$*" >>"$CALLS"
 case "$*" in
   *"decal list"*) cat "$FAKE_LIST" ;;
+  "msg pointer") [ -z "${NO_POINTER:-}" ] || exit 1; echo "12.5 -40" ;;
 esac
 STUB
 # A fake menu that "chooses" the name in $CHOICE and records what it was offered.
 { printf '#!%s\n' "$BASH"; cat; } >"$tmp/bin/menu" <<'STUB'
+echo menu >>"$CALLS"
 cat >"$OFFERED"
 printf '%s\n' "$CHOICE"
 STUB
@@ -34,18 +36,22 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 reset() { : >"$CALLS"; : >"$OFFERED"; }
 
 reset; CHOICE=mine "$stickers" pick
-grep -qx "msg decal add $tmp/user/mine.png --fit 256" "$CALLS" || fail "pick drops the chosen sticker at the default size: $(cat "$CALLS")"
+grep -qx "msg decal add $tmp/user/mine.png 12.5 -40 --fit 256" "$CALLS" || fail "pick drops the chosen sticker at the default size, where the pointer was: $(cat "$CALLS")"
+[ "$(grep -n -m1 -E "pointer|menu" "$CALLS" | cut -d: -f2)" = "msg pointer" ] || fail "the spot is noted before the menu opens: $(cat "$CALLS")"
 
 reset; CHOICE=preset "$stickers" pick
-grep -qx "msg decal add $tmp/presets/preset.jpg --fit 256" "$CALLS" || fail "presets are offered and JPEG works"
+grep -qx "msg decal add $tmp/presets/preset.jpg 12.5 -40 --fit 256" "$CALLS" || fail "presets are offered and JPEG works"
 
 reset; CHOICE=clash "$stickers" pick
-grep -qx "msg decal add $tmp/user/clash.png --fit 256" "$CALLS" || fail "a user sticker hides a preset of the same name"
+grep -qx "msg decal add $tmp/user/clash.png 12.5 -40 --fit 256" "$CALLS" || fail "a user sticker hides a preset of the same name"
 [ "$(grep -c '^clash$' "$OFFERED")" = 1 ] || fail "a clashing name is offered once"
 grep -q 'notes' "$OFFERED" && fail "non-image files are not offered"
 
 reset; CHOICE= "$stickers" pick
-[ ! -s "$CALLS" ] || fail "dismissing the menu places nothing"
+! grep -q "decal add" "$CALLS" || fail "dismissing the menu places nothing"
+
+reset; NO_POINTER=1 CHOICE=mine "$stickers" pick
+grep -qx "msg decal add $tmp/user/mine.png --fit 256" "$CALLS" || fail "without msg pointer the sticker lands under the pointer: $(cat "$CALLS")"
 
 reset; DRIFTWM_STICKERS_SIZE=96 CHOICE=mine "$stickers" pick
 grep -q -- '--fit 96' "$CALLS" || fail "DRIFTWM_STICKERS_SIZE sets the size"

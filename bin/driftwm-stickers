@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # driftwm-stickers: drop image stickers onto the driftwm canvas as decals.
 #
-#   driftwm-stickers [pick]       choose a sticker from a menu, drop it under the pointer
+#   driftwm-stickers [pick]       choose a sticker from a menu, drop it where the pointer was
+#                                 when the menu opened (so you can click the choice)
 #   driftwm-stickers add FILE     drop FILE under the pointer
 #   driftwm-stickers remove       remove the topmost sticker under the pointer
 #   driftwm-stickers remove --pick  choose a placed sticker to remove
@@ -70,23 +71,34 @@ menu() {
   printf '%s\n' "$choice"
 }
 
+# The pointer's canvas position as "X Y", or nothing when this driftwm predates
+# `msg pointer` (the sticker then lands under the pointer at drop time).
+spot() {
+  driftwm msg pointer 2>/dev/null || true
+}
+
+# drop FILE [X Y]
 drop() {
   local file=$1
+  shift
   [ -f "$file" ] || die "no such file: $file"
   file=$(realpath "$file")
-  driftwm msg decal add "$file" --fit "$SIZE" >/dev/null || die "driftwm refused $file"
+  # shellcheck disable=SC2086 # "X Y" is two words on purpose
+  driftwm msg decal add "$file" $* --fit "$SIZE" >/dev/null || die "driftwm refused $file"
 }
 
 cmd_pick() {
   load_stickers
   [ "${#STICKER_ORDER[@]}" -gt 0 ] || die "no stickers found; put PNGs in $USER_DIR"
-  local name
+  # Note the spot before the menu opens: choosing with the mouse moves the pointer.
+  local name at
+  at=$(spot)
   name=$(for name in "${STICKER_ORDER[@]}"; do
     printf '%s\t%s\n' "$name" "${STICKER_PATH[$name]}"
   done | menu sticker)
   [ -n "$name" ] || exit 0
   [ -n "${STICKER_PATH[$name]:-}" ] || die "no sticker named '$name'"
-  drop "${STICKER_PATH[$name]}"
+  drop "${STICKER_PATH[$name]}" $at
 }
 
 cmd_remove() {
