@@ -3,6 +3,10 @@
 Drop image stickers onto your [driftwm](https://github.com/malbiruk/driftwm)
 canvas, as landmarks and anchor points for clusters of windows.
 
+<video src="demo.mp4" controls muted width="100%">
+  <a href="demo.mp4">demo.mp4</a>
+</video>
+
 A sticker is a driftwm **decal**: a still image the compositor draws at a canvas
 coordinate, below every window. It can't be dragged, snapped or tiled, stays out
 of Alt-Tab, and survives restarts. This repo is the thin layer on top: a menu to
