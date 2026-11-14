@@ -1,4 +1,4 @@
-# driftwm-stickers
+# driftwm-stickers WIP DO NOT USE
 
 Drop image stickers onto your [driftwm](https://github.com/malbiruk/driftwm)
 canvas, as landmarks and anchor points for clusters of windows.
