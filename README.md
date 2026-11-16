@@ -70,9 +70,3 @@ bash tests/smoke.sh          # stubs driftwm and the menu; checks the calls made
 python3 tools/make-presets.py   # regenerate presets/
 ```
 
-## Not yet
-
-- Generating a sticker from a prompt (the plan: a `generate` command that writes
-  into the sticker folder and drops the result, model pluggable).
-- A "jump to sticker" picker (`driftwm msg camera X Y` on the chosen decal).
-- Moving a placed sticker without removing and re-adding it.
