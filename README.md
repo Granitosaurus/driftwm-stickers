@@ -72,9 +72,10 @@ The menu is [wofi](https://hg.sr.ht/~scoopta/wofi) with image previews. Set
 the smallest one, and of equal size the newest. `remove --pick` chooses from a menu. A
 sticker is a window you can't focus, so `mod+q` does not remove it.
 
-Things to know about windows as stickers: a sticker takes a second to appear (it is a GTK
-process; about 40 MB each), it catches clicks over its whole rectangle, transparent
-corners included, and it is not animated.
+Things to know about windows as stickers: a sticker takes about a second to appear, and
+each one is its own GTK process with roughly 40 MB of private memory (the libraries are
+shared), so a few dozen stickers is a real cost. A sticker takes clicks like any widget, and
+it is not animated.
 
 ## Install
 
