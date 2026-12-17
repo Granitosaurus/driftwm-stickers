@@ -80,6 +80,7 @@ CHOICE=mine "$stickers" pick
 grep -qE "^window $tmp/user/mine.png --title sticker:[0-9a-f]+ --size 256$" "$CALLS" || fail "pick opens a sticker window at the default size"
 grep -qE "^msg move --id 101 -- 12 -40$" "$CALLS" || fail "the sticker is moved to where the pointer was (rounded)"
 grep -qE "^msg opacity --id 101 1$" "$CALLS" || fail "the sticker is revealed once placed"
+jq -e '.[0].name == "mine"' "$reg" >/dev/null || fail "pick remembers the sticker's name"
 jq -e 'length == 1 and (.[0] | .x == 12 and .y == -40 and .size == 256 and .flip == false and (.file | endswith("/mine.png")))' "$reg" >/dev/null || fail "the placed sticker is saved"
 
 reset; CHOICE=clash "$stickers" pick
@@ -126,6 +127,13 @@ grep -qE "^window $tmp/user/clash.png --title sticker:gone --size 128 --flip$" "
 grep -qE "^msg move --id 101 -- -300 400$" "$CALLS" || fail "restore puts it back where it was"
 [ "$(grep -c '^window' "$CALLS")" = 1 ] || fail "restore leaves stickers that are already up, and skips files that are gone"
 [ "$(registry length)" = 3 ] || fail "restore never drops a registry entry"
+
+# A preset's file moves with every package update: restore finds it again by its name.
+reset
+echo "[{\"id\":\"old\",\"name\":\"preset\",\"file\":\"/nix/store/old-version/preset.jpg\",\"x\":7,\"y\":8,\"size\":256,\"flip\":false}]" >"$reg"
+"$stickers" restore 2>/dev/null
+grep -qE "^window $tmp/presets/preset.jpg --title sticker:old " "$CALLS" || fail "restore re-resolves a sticker by name when its file has moved: $(cat "$CALLS")"
+jq -e '.[0].file | endswith("/presets/preset.jpg")' "$reg" >/dev/null || fail "the new file is remembered"
 
 # --- watch ------------------------------------------------------------------------
 reset

@@ -87,7 +87,9 @@ menu() {
   printf '%s\n' "$choice"
 }
 
-# ---- registry: the placed stickers, [{id, file, x, y, size, flip}] ----------------
+# ---- registry: the placed stickers, [{id, name, file, x, y, size, flip}] ---------------
+# `name` is the menu name (null for `add FILE`): presets live in a store path that changes with
+# every package update, so `restore` finds a sticker by name again when its file has moved.
 
 registry() { # prints the registry, [] when there is none yet
   if [ -s "$REGISTRY" ]; then cat "$REGISTRY"; else echo '[]'; fi
@@ -156,7 +158,7 @@ show_sticker() {
 
 new_id() { printf '%x%04x' "$(date +%s)" "$RANDOM"; }
 
-# drop FILE [X Y]
+# drop FILE [X Y]   (NAME in the environment: the menu name to remember, if any)
 drop() {
   local file=$1 x y id at
   shift
@@ -172,8 +174,10 @@ drop() {
   fi
   id=$(new_id)
   show_sticker "$id" "$file" "$SIZE" false "$x" "$y"
-  registry_edit '. + [{id: $id, file: $file, x: $x, y: $y, size: $size, flip: false}]' \
-    --arg id "$id" --arg file "$file" --argjson x "$x" --argjson y "$y" --argjson size "$SIZE"
+  registry_edit '. + [{id: $id, name: (if $name == "" then null else $name end), file: $file,
+                       x: $x, y: $y, size: $size, flip: false}]' \
+    --arg id "$id" --arg name "${NAME:-}" --arg file "$file" --argjson x "$x" --argjson y "$y" \
+    --argjson size "$SIZE"
 }
 
 cmd_pick() {
@@ -188,7 +192,7 @@ cmd_pick() {
   [ -n "$name" ] || exit 0
   [ -n "${STICKER_PATH[$name]:-}" ] || die "no sticker named '$name'"
   # shellcheck disable=SC2086 # "X Y" is two words on purpose
-  drop "${STICKER_PATH[$name]}" $at
+  NAME=$name drop "${STICKER_PATH[$name]}" $at
 }
 
 # The sticker under the pointer, as its `live` line; the smallest one when several
@@ -251,17 +255,22 @@ cmd_list() {
 # Bring back the stickers that are in the registry but not on the canvas. Windows are
 # opened all at once and placed as they appear.
 cmd_restore() {
-  local id file x y size flip pending=() have
+  local id name file x y size flip pending=() have
   have=$(live | cut -f2)
-  while IFS=$'\t' read -r id file x y size flip; do
+  load_stickers
+  while IFS=$'\t' read -r id name file x y size flip; do
     grep -qx "$id" <<<"$have" && continue
+    if [ ! -f "$file" ] && [ "$name" != - ] && [ -n "${STICKER_PATH[$name]:-}" ]; then
+      file=${STICKER_PATH[$name]}
+      registry_edit 'map(if .id == $id then .file = $file else . end)' --arg id "$id" --arg file "$file"
+    fi
     if [ ! -f "$file" ]; then
       echo "driftwm-stickers: $file is gone, skipping sticker $id" >&2
       continue
     fi
     spawn_sticker "$id" "$file" "$size" "$flip"
     pending+=("$id	$x	$y")
-  done < <(registry | jq -r '.[] | [.id, .file, .x, .y, .size, .flip] | @tsv')
+  done < <(registry | jq -r '.[] | [.id, (.name // "-"), .file, .x, .y, .size, .flip] | @tsv')
   local wid
   for id in "${pending[@]}"; do
     IFS=$'\t' read -r id x y <<<"$id"
