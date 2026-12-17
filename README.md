@@ -99,6 +99,13 @@ bash tests/smoke.sh          # stubs driftwm, the menu and the window; checks th
 python3 tools/make-presets.py   # regenerate presets/
 ```
 
+## Coming from the decal version
+
+The earlier version drew stickers in the compositor (`msg decal`). To carry the stickers you
+had placed over, run `python3 tools/import-decals.py` once (add `--dry-run` to look first). It
+reads driftwm's `decals.json`, converts each position, size and flip, and writes the registry
+that `restore` reads. It refuses to overwrite an existing registry and never touches the old file.
+
 ## Not yet
 
 - Generating a sticker from a prompt (the plan: a `generate` command that writes
