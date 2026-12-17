@@ -195,8 +195,8 @@ cmd_pick() {
   NAME=$name drop "${STICKER_PATH[$name]}" $at
 }
 
-# The sticker under the pointer, as its `live` line; the smallest one when several
-# overlap, which is the one you can still see and aim at.
+# The sticker under the pointer, as its `live` line. When several overlap, the smallest one
+# (the one you can still see and aim at), and of equal size the newest, which is drawn last.
 sticker_under_pointer() {
   local at px py
   at=$(pointer)
@@ -204,7 +204,10 @@ sticker_under_pointer() {
   py=${at#* }
   live | awk -F'\t' -v px="$px" -v py="$py" '
     { dx = px - $3; dy = py - $4; if (dx < 0) dx = -dx; if (dy < 0) dy = -dy }
-    dx <= $5 / 2 && dy <= $6 / 2 { area = $5 * $6; if (best == "" || area < min) { best = $0; min = area } }
+    dx <= $5 / 2 && dy <= $6 / 2 {
+      area = $5 * $6
+      if (best == "" || area < min || (area == min && $1 + 0 > bestid)) { best = $0; min = area; bestid = $1 + 0 }
+    }
     END { if (best != "") print best }'
 }
 

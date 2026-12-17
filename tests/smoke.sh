@@ -106,6 +106,14 @@ windows 'big 1 0 0 256 256' 'small 2 12 -40 64 64'
 grep -qE "^msg close --id 2$" "$CALLS" || fail "remove takes the smallest sticker under the pointer, the one you can see"
 [ "$(registry '[.[].id] | join(",")')" = '"big"' ] || fail "a removed sticker leaves the registry"
 
+# Two of the same size on top of each other: the newest (highest window id) is the one hit.
+reset
+echo '[{"id":"old","file":"/f/o.png","x":0,"y":0,"size":256,"flip":false},{"id":"new","file":"/f/n.png","x":10,"y":10,"size":256,"flip":false}]' >"$reg"
+windows 'old 5 0 0 256 256' 'new 9 10 10 256 256'
+POINTER_X=5 POINTER_Y=5 "$stickers" remove
+grep -qE "^msg close --id 9$" "$CALLS" || fail "of two equal stickers under the pointer, the newest goes"
+[ "$(registry '[.[].id] | join(",")')" = '"old"' ] || fail "only the newest left the registry"
+
 windows 'big 1 0 0 256 256'
 POINTER_X=900 POINTER_Y=900 "$stickers" remove 2>/dev/null && fail "remove with nothing under the pointer fails"
 
