@@ -57,7 +57,7 @@ driftwm forgets widgets when it exits. The placed stickers are kept in
 and saves each sticker's new spot after you move it. Both belong in `autostart`.
 A sticker is only forgotten by `remove`, never by logging out.
 
-Stickers are PNG, JPEG or SVG files in `~/.local/share/driftwm-stickers/` (override
+Stickers are PNG or JPEG files in `~/.local/share/driftwm-stickers/` (override
 with `DRIFTWM_STICKERS_DIR`), plus the presets that ship with the package. A
 sticker of yours hides a preset with the same name. Subfolders are read, three
 levels down, and become part of the name (`work/rocket`). Every sticker is sized
@@ -72,10 +72,9 @@ The menu is [wofi](https://hg.sr.ht/~scoopta/wofi) with image previews. Set
 the smallest one, and of equal size the newest. `remove --pick` chooses from a menu. A
 sticker is a window you can't focus, so `mod+q` does not remove it.
 
-Things to know about windows as stickers: a sticker takes about a second to appear, and
-each one is its own GTK process with roughly 40 MB of private memory (the libraries are
-shared), so a few dozen stickers is a real cost. A sticker takes clicks like any widget, and
-it is not animated.
+Things to know about windows as stickers: a sticker takes about a second to appear, it takes
+clicks like any widget, and it is not animated. Each one is its own tiny process (about
+1 MB of private memory; the window talks Wayland directly, with no toolkit).
 
 ## Install
 
@@ -88,14 +87,15 @@ driftwm-stickers.inputs.nixpkgs.follows = "nixpkgs";
 environment.systemPackages = [ inputs.driftwm-stickers.packages.${pkgs.system}.default ];
 ```
 
-Or without nix, copy `bin/driftwm-stickers` and `bin/driftwm-sticker-window` onto your
-`PATH` (needs `bash`, `jq`, `wofi`, `findutils`, `gawk`, `setsid`, and for the window
-python-gobject, GTK 4 and gdk-pixbuf).
+Or without nix, copy `bin/driftwm-stickers` and the built `driftwm-sticker-window` onto your
+`PATH` (needs `bash`, `jq`, `wofi`, `findutils`, `gawk`, `setsid`); the window is
+`client/`, a Rust crate (`cargo build --release`).
 
 ## Develop
 
 ```
 bash tests/smoke.sh          # stubs driftwm, the menu and the window; checks the calls and the registry
+(cd client && cargo test)    # the window: scaling, premultiplied alpha, flip
 python3 tools/make-presets.py   # regenerate presets/
 ```
 

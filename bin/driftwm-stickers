@@ -20,7 +20,7 @@
 # stickers are written to $DRIFTWM_STICKERS_STATE/placed.json, and `restore` and
 # `watch` keep them across logins.
 #
-# Stickers are PNG/JPEG/SVG files in $DRIFTWM_STICKERS_DIR (default
+# Stickers are PNG/JPEG files in $DRIFTWM_STICKERS_DIR (default
 # ~/.local/share/driftwm-stickers), then in the presets shipped with the package.
 # A user sticker hides a preset with the same name. Every sticker is sized so its
 # longest side is $DRIFTWM_STICKERS_SIZE canvas units (default 256).
@@ -68,7 +68,7 @@ load_stickers() {
         STICKER_ORDER+=("$name")
       fi
     done < <(find -L "$dir" -maxdepth 3 -type f \
-      \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.svg' \) -print0 | sort -z)
+      \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) -print0 | sort -z)
   done < <(dirs)
 }
 

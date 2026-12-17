@@ -9,34 +9,34 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forAllSystems (pkgs: {
-        default =
-          let
-            python = pkgs.python3.withPackages (ps: [ ps.pygobject3 ]);
-          in
-          pkgs.stdenvNoCC.mkDerivation {
+      packages = forAllSystems (pkgs:
+        let
+          # The window itself: a few-MB Wayland client with no toolkit (see client/src/main.rs).
+          sticker-window = pkgs.rustPlatform.buildRustPackage {
+            pname = "driftwm-sticker-window";
+            version = "0.2.0";
+            src = ./client;
+            cargoLock.lockFile = ./client/Cargo.lock;
+            meta.mainProgram = "driftwm-sticker-window";
+          };
+        in
+        {
+          inherit sticker-window;
+          default = pkgs.stdenvNoCC.mkDerivation {
             pname = "driftwm-stickers";
             version = "0.2.0";
             src = self;
-            nativeBuildInputs = [ pkgs.makeWrapper pkgs.wrapGAppsHook4 pkgs.gobject-introspection ];
-            buildInputs = [ pkgs.gtk4 pkgs.gdk-pixbuf pkgs.librsvg ];
+            nativeBuildInputs = [ pkgs.makeWrapper ];
             dontBuild = true;
-            # wrapGAppsHook4 wraps the client (typelibs, pixbuf loaders); the CLI is wrapped by hand.
-            dontWrapGApps = true;
             installPhase = ''
               install -Dm755 bin/driftwm-stickers $out/bin/driftwm-stickers
-              install -Dm755 bin/driftwm-sticker-window $out/bin/driftwm-sticker-window
               mkdir -p $out/share/driftwm-stickers
               cp -r presets $out/share/driftwm-stickers/presets
               patchShebangs $out/bin/driftwm-stickers
-              substituteInPlace $out/bin/driftwm-sticker-window \
-                --replace-fail '#!/usr/bin/env python3' '#!${python.interpreter}'
-            '';
-            preFixup = ''
-              wrapProgram $out/bin/driftwm-sticker-window "''${gappsWrapperArgs[@]}"
+              # The window goes last on PATH so tests can stub it.
               wrapProgram $out/bin/driftwm-stickers \
                 --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wofi pkgs.jq pkgs.findutils pkgs.coreutils pkgs.gawk pkgs.util-linux ]} \
-                --suffix PATH : $out/bin \
+                --suffix PATH : ${sticker-window}/bin \
                 --set-default DRIFTWM_STICKERS_PRESETS $out/share/driftwm-stickers/presets
             '';
             doInstallCheck = true;
@@ -46,7 +46,7 @@
             '';
             meta.mainProgram = "driftwm-stickers";
           };
-      });
+        });
 
       checks = forAllSystems (pkgs: { default = self.packages.${pkgs.system}.default; });
     };
