@@ -7,6 +7,9 @@
 #   driftwm-stickers remove       remove the topmost sticker under the pointer
 #   driftwm-stickers remove --pick  choose a placed sticker to remove
 #   driftwm-stickers flip         mirror the topmost sticker under the pointer (again to undo)
+#   driftwm-stickers grow         make the sticker under the pointer bigger (shrink: smaller);
+#   driftwm-stickers shrink       they do nothing, quietly, when there is none, so they can sit
+#                                 on a mouse wheel binding (see the README)
 #   driftwm-stickers list         print placed stickers (id, canvas position, file)
 #   driftwm-stickers restore      bring back the stickers placed before (run from autostart)
 #   driftwm-stickers watch        keep the saved positions current as stickers are moved
@@ -135,12 +138,24 @@ wait_for_window() {
   return 1
 }
 
+# Where sticker ID's window listens for commands (it can be flipped and resized in place).
+control_socket() { echo "${XDG_RUNTIME_DIR:-/tmp}/driftwm-stickers/$1.sock"; }
+
 # spawn_sticker ID FILE SIZE FLIP(true|false)
 spawn_sticker() {
   local id=$1 file=$2 size=$3 flip=$4 flags=()
   [ "$flip" = true ] && flags+=(--flip)
-  setsid -f driftwm-sticker-window "$file" --title "sticker:$id" --size "$size" "${flags[@]}" \
-    >/dev/null 2>&1
+  mkdir -p "$(dirname "$(control_socket "$id")")"
+  setsid -f driftwm-sticker-window "$file" --title "sticker:$id" --size "$size" \
+    --control "$(control_socket "$id")" "${flags[@]}" >/dev/null 2>&1
+}
+
+# tell_sticker ID MESSAGE...: ask a running sticker window to change itself. Fails when it does not
+# listen (a window opened before this was added), and the caller reopens it instead.
+tell_sticker() {
+  local id=$1
+  shift
+  driftwm-sticker-window send "$(control_socket "$id")" "$@" 2>/dev/null
 }
 
 # show_sticker ID FILE SIZE FLIP X Y: open the sticker's window, put its centre on the canvas
@@ -236,7 +251,8 @@ cmd_remove() {
   if [ -n "$wid" ]; then forget_sticker "$wid" "$id"; else registry_edit 'map(select(.id != $id))' --arg id "$id"; fi
 }
 
-# Mirror a sticker: the window is a still image, so it is re-opened mirrored in place.
+# Mirror a sticker: asked of the running window, which redraws itself mirrored; a window that does not
+# listen is re-opened mirrored in place instead.
 cmd_flip() {
   local line wid id x y file size flip
   line=$(sticker_under_pointer)
@@ -246,9 +262,46 @@ cmd_flip() {
     '.[] | select(.id == $id) | "\(.file) \(.size) \(.flip)"') || true
   [ -n "${file:-}" ] || die "sticker $id is not in the registry; remove it and place it again"
   if [ "$flip" = true ]; then flip=false; else flip=true; fi
-  driftwm msg close --id "$wid" >/dev/null || true
-  show_sticker "$id" "$file" "$size" "$flip" "$x" "$y"
+  if tell_sticker "$id" flip "$([ "$flip" = true ] && echo on || echo off)"; then
+    :
+  else
+    driftwm msg close --id "$wid" >/dev/null || true
+    show_sticker "$id" "$file" "$size" "$flip" "$x" "$y"
+  fi
   registry_edit 'map(if .id == $id then .flip = ($flip == "true") else . end)' --arg id "$id" --arg flip "$flip"
+}
+
+# Make the sticker under the pointer bigger (DIR=grow) or smaller (shrink) by one step, keeping its
+# centre where it is. Quiet when there is no sticker there: this is meant to sit on a wheel binding.
+STEP=${DRIFTWM_STICKERS_STEP:-1.12}
+cmd_scale() {
+  local dir=$1 line wid id x y w h file size flip new now i
+  line=$(sticker_under_pointer) || exit 0
+  [ -n "$line" ] || exit 0
+  IFS=$'\t' read -r wid id x y w h <<<"$line"
+  read -r file size flip < <(registry | jq -r --arg id "$id" \
+    '.[] | select(.id == $id) | "\(.file) \(.size) \(.flip)"') || true
+  [ -n "${file:-}" ] || exit 0
+  if [ "$dir" = grow ]; then
+    new=$(awk -v s="$size" -v k="$STEP" 'BEGIN { n = int(s * k + 0.5); if (n <= s) n = s + 1; print n }')
+  else
+    new=$(awk -v s="$size" -v k="$STEP" 'BEGIN { n = int(s / k + 0.5); if (n >= s) n = s - 1; print n }')
+  fi
+  new=$(awk -v n="$new" 'BEGIN { if (n < 32) n = 32; if (n > 4000) n = 4000; print n }')
+  [ "$new" != "$size" ] || exit 0
+  if tell_sticker "$id" size "$new"; then
+    # The window grows from its top-left corner; put its centre back once it has the new size.
+    for ((i = 0; i < 40; i++)); do
+      now=$(live | awk -F'\t' -v id="$id" '$2 == id { print $5 "x" $6 }')
+      [ "$now" != "${w}x${h}" ] && break
+      sleep 0.01
+    done
+    driftwm msg move --id "$wid" -- "$x" "$y" >/dev/null || true
+  else
+    driftwm msg close --id "$wid" >/dev/null || true
+    show_sticker "$id" "$file" "$new" "$flip" "$x" "$y"
+  fi
+  registry_edit 'map(if .id == $id then .size = $size else . end)' --arg id "$id" --argjson size "$new"
 }
 
 cmd_list() {
@@ -334,10 +387,11 @@ case "${1:-pick}" in
   add) [ -n "${2:-}" ] || die "usage: driftwm-stickers add FILE [X Y]"; shift; drop "$@" ;;
   remove) shift; cmd_remove "$@" ;;
   flip) cmd_flip ;;
+  grow | shrink) cmd_scale "$1" ;;
   list) cmd_list ;;
   restore) cmd_restore ;;
   watch) cmd_watch ;;
   dirs) dirs ;;
-  -h | --help | help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help | help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1' (try --help)" ;;
 esac

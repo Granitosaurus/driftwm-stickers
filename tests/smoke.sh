@@ -31,6 +31,17 @@ esac
 STUB
 # A fake sticker window: "opens" itself by adding a window to the fake state.
 stub driftwm-sticker-window <<'STUB'
+if [ "$1" = send ]; then
+  echo "send $(basename "$2" .sock) ${*:3}" >>"$CALLS"
+  [ -z "${FAKE_SEND_FAIL:-}" ] || exit 1
+  # A resized window takes its new size, as the real one does.
+  if [ "$3" = size ]; then
+    jq --arg t "sticker:$(basename "$2" .sock)" --argjson n "$4" \
+      '.Ok.State.windows |= map(if .title == $t then .size = [$n, $n] else . end)' "$FAKE_STATE" >"$FAKE_STATE.tmp"
+    mv "$FAKE_STATE.tmp" "$FAKE_STATE"
+  fi
+  exit 0
+fi
 echo "window $*" >>"$CALLS"
 title=''
 while [ $# -gt 0 ]; do [ "$1" = --title ] && title=$2; shift; done
@@ -51,7 +62,7 @@ STUB
 export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" OFFERED="$tmp/offered"
 export DRIFTWM_STICKERS_DIR="$tmp/user" DRIFTWM_STICKERS_PRESETS="$tmp/presets"
 export DRIFTWM_STICKERS_STATE="$tmp/state" DRIFTWM_STICKERS_MENU="$tmp/bin/menu"
-export FAKE_STATE="$tmp/state.json" FAKE_STREAM="$tmp/stream" DRIFTWM_STICKERS_TIMEOUT=2
+export XDG_RUNTIME_DIR="$tmp/run" FAKE_STATE="$tmp/state.json" FAKE_STREAM="$tmp/stream" DRIFTWM_STICKERS_TIMEOUT=2
 stickers=${STICKERS:-$here/bin/driftwm-stickers}
 reg=$tmp/state/placed.json
 
@@ -59,7 +70,7 @@ fail() { echo "FAIL: $*" >&2; echo "--- calls:" >&2; cat "$CALLS" >&2; echo "---
 reset() {
   : >"$CALLS" && : >"$OFFERED" && rm -f "$reg" "$FAKE_STATE.n" "$FAKE_STREAM"
   echo '{"Ok":{"State":{"windows":[]}}}' >"$FAKE_STATE"
-  unset POINTER_X POINTER_Y
+  unset POINTER_X POINTER_Y FAKE_SEND_FAIL
 }
 # stickers_json 'ID X Y W H' ...: windows already on the canvas
 windows() {
@@ -78,7 +89,7 @@ reset
 CHOICE=mine "$stickers" pick
 [ "$(sort "$OFFERED" | cut -f1 | paste -sd,)" = "clash,mine,preset" ] || fail "menu offers each sticker once: $(cat "$OFFERED")"
 [ "$(grep -n -m1 -E "cursor|menu" "$CALLS" | cut -d: -f2)" = "msg --json cursor" ] || fail "the spot is noted before the menu opens"
-grep -qE "^window $tmp/user/mine.png --title sticker:[0-9a-f]+ --size 256$" "$CALLS" || fail "pick opens a sticker window at the default size"
+grep -qE "^window $tmp/user/mine.png --title sticker:([0-9a-f]+) --size 256 --control $tmp/run/driftwm-stickers/[0-9a-f]+\.sock$" "$CALLS" || fail "pick opens a sticker window at the default size, listening for commands: $(cat "$CALLS")"
 grep -qE "^msg move --id 101 -- 12 -40$" "$CALLS" || fail "the sticker is moved to where the pointer was (rounded)"
 grep -qE "^msg opacity --id 101 1$" "$CALLS" || fail "the sticker is revealed once placed"
 jq -e '.[0].name == "mine"' "$reg" >/dev/null || fail "pick remembers the sticker's name"
@@ -122,17 +133,65 @@ reset
 echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":256,"flip":false}]' >"$reg"
 windows 'big 1 10 20 256 256'
 POINTER_X=10 POINTER_Y=20 "$stickers" flip
-grep -qE "^msg close --id 1$" "$CALLS" || fail "flip re-opens the sticker"
-grep -qE "^window /f/big.png --title sticker:big --size 256 --flip$" "$CALLS" || fail "the new window is mirrored: $(cat "$CALLS")"
-grep -qE "^msg move --id 101 -- 10 20$" "$CALLS" || fail "the mirrored sticker lands where it was"
+grep -qE "^send big flip on$" "$CALLS" || fail "flip asks the running window to mirror itself: $(cat "$CALLS")"
+grep -q "^msg close" "$CALLS" && fail "flip does not close the window"
+grep -q "^window" "$CALLS" && fail "or open another"
 [ "$(registry '.[0].flip')" = true ] || fail "the flip is saved"
+POINTER_X=10 POINTER_Y=20 "$stickers" flip
+grep -qE "^send big flip off$" "$CALLS" || fail "flipping again turns it back"
+[ "$(registry '.[0].flip')" = false ] || fail "and that is saved"
+
+# A window that does not listen (opened by an older version) is re-opened mirrored in place.
+reset
+echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":256,"flip":false}]' >"$reg"
+windows 'big 1 10 20 256 256'
+FAKE_SEND_FAIL=1 POINTER_X=10 POINTER_Y=20 "$stickers" flip
+grep -qE "^msg close --id 1$" "$CALLS" || fail "a window that does not listen is closed"
+grep -qE "^window /f/big.png --title sticker:big --size 256 --control [^ ]+ --flip$" "$CALLS" || fail "and re-opened mirrored: $(cat "$CALLS")"
+grep -qE "^msg move --id 101 -- 10 20$" "$CALLS" || fail "where it was"
+[ "$(registry '.[0].flip')" = true ] || fail "the flip is saved"
+
+# --- grow / shrink -----------------------------------------------------------------
+reset
+echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":256,"flip":false}]' >"$reg"
+windows 'big 1 10 20 256 256'
+POINTER_X=10 POINTER_Y=20 "$stickers" grow
+grep -qE "^send big size 287$" "$CALLS" || fail "grow asks for one step more (12%): $(cat "$CALLS")"
+grep -qE "^msg move --id 1 -- 10 20$" "$CALLS" || fail "and puts the centre back where it was"
+[ "$(registry '.[0].size')" = 287 ] || fail "the new size is saved"
+reset
+echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":256,"flip":false}]' >"$reg"
+windows 'big 1 10 20 256 256'
+POINTER_X=10 POINTER_Y=20 "$stickers" shrink
+grep -qE "^send big size 229$" "$CALLS" || fail "shrink asks for one step less: $(cat "$CALLS")"
+[ "$(registry '.[0].size')" = 229 ] || fail "and saves it"
+echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":33,"flip":false}]' >"$reg"; : >"$CALLS"
+POINTER_X=10 POINTER_Y=20 "$stickers" shrink
+grep -qE "^send big size 32$" "$CALLS" || fail "a sticker stops getting smaller at 32: $(cat "$CALLS")"
+: >"$CALLS"; POINTER_X=10 POINTER_Y=20 "$stickers" shrink
+grep -q "^send" "$CALLS" && fail "at the smallest size shrink does nothing"
+echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":4000,"flip":false}]' >"$reg"; : >"$CALLS"
+POINTER_X=10 POINTER_Y=20 "$stickers" grow
+grep -q "^send" "$CALLS" && fail "and grow stops at 4000"
+# With nothing under the pointer they stay quiet, so they can sit on a mouse wheel.
+reset
+windows 'big 1 10 20 256 256'
+POINTER_X=900 POINTER_Y=900 "$stickers" grow 2>"$tmp/err" || fail "grow with no sticker under the pointer is not an error"
+POINTER_X=900 POINTER_Y=900 "$stickers" shrink 2>>"$tmp/err" || fail "nor is shrink"
+[ ! -s "$tmp/err" ] || fail "and neither says anything: $(cat "$tmp/err")"
+# A window that does not listen is re-opened at the new size.
+reset
+echo '[{"id":"big","file":"/f/big.png","x":10,"y":20,"size":256,"flip":true}]' >"$reg"
+windows 'big 1 10 20 256 256'
+FAKE_SEND_FAIL=1 POINTER_X=10 POINTER_Y=20 "$stickers" grow
+grep -qE "^window /f/big.png --title sticker:big --size 287 --control [^ ]+ --flip$" "$CALLS" || fail "grow re-opens a window that does not listen, at the new size: $(cat "$CALLS")"
 
 # --- restore ----------------------------------------------------------------------
 reset
 echo "[{\"id\":\"here\",\"file\":\"$tmp/user/mine.png\",\"x\":1,\"y\":2,\"size\":256,\"flip\":false},{\"id\":\"gone\",\"file\":\"$tmp/user/clash.png\",\"x\":-300,\"y\":400,\"size\":128,\"flip\":true},{\"id\":\"lost\",\"file\":\"$tmp/missing.png\",\"x\":0,\"y\":0,\"size\":256,\"flip\":false}]" >"$reg"
 windows 'here 7 1 2 256 256'
 "$stickers" restore 2>/dev/null
-grep -qE "^window $tmp/user/clash.png --title sticker:gone --size 128 --flip$" "$CALLS" || fail "restore re-opens a missing sticker as it was"
+grep -qE "^window $tmp/user/clash.png --title sticker:gone --size 128 --control [^ ]+ --flip$" "$CALLS" || fail "restore re-opens a missing sticker as it was"
 grep -qE "^msg move --id 101 -- -300 400$" "$CALLS" || fail "restore puts it back where it was"
 [ "$(grep -c '^window' "$CALLS")" = 1 ] || fail "restore leaves stickers that are already up, and skips files that are gone"
 [ "$(registry length)" = 3 ] || fail "restore never drops a registry entry"
