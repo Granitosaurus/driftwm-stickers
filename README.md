@@ -129,4 +129,4 @@ that `restore` reads. It refuses to overwrite an existing registry and never tou
 - A "jump to sticker" picker (`driftwm msg camera X Y` on the chosen sticker).
 - Animated stickers (GIF/WebP): a window can play them where the old decals could not.
 - Resizing by dragging an edge. The resize margin is off on purpose (a sticker is a fixed picture, and the
-  edge cursors got in the way); use the wheel, or `driftwm msg resize`.
+  edge cursors got in the way); use the wheel or `driftwm-stickers grow` / `shrink`.
