@@ -40,6 +40,7 @@
                 --set-default DRIFTWM_STICKERS_PRESETS $out/share/driftwm-stickers/presets
             '';
             doInstallCheck = true;
+            nativeInstallCheckInputs = [ pkgs.jq pkgs.gawk pkgs.util-linux pkgs.findutils ];
             installCheckPhase = ''
               STICKERS=$out/bin/driftwm-stickers bash tests/smoke.sh
             '';
