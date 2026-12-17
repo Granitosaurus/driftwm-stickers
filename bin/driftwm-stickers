@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
-# driftwm-stickers: drop image stickers onto the driftwm canvas as decals.
+# driftwm-stickers: drop image stickers onto the driftwm canvas.
 #
 #   driftwm-stickers [pick]       choose a sticker from a menu, drop it where the pointer was
 #                                 when the menu opened (so you can click the choice)
-#   driftwm-stickers add FILE     drop FILE under the pointer
+#   driftwm-stickers add FILE [X Y]  drop FILE under the pointer (or at canvas X Y)
 #   driftwm-stickers remove       remove the topmost sticker under the pointer
 #   driftwm-stickers remove --pick  choose a placed sticker to remove
 #   driftwm-stickers flip         mirror the topmost sticker under the pointer (again to undo)
-#   driftwm-stickers list         print placed stickers
+#   driftwm-stickers list         print placed stickers (id, canvas position, file)
+#   driftwm-stickers restore      bring back the stickers placed before (run from autostart)
+#   driftwm-stickers watch        keep the saved positions current as stickers are moved
+#                                 (run from autostart, next to `restore`)
 #   driftwm-stickers dirs         print the folders stickers are read from
 #
-# Stickers are PNG/JPEG files in $DRIFTWM_STICKERS_DIR (default
+# Every sticker is a small transparent window (driftwm-sticker-window) that a
+# `widget = "movable"` window rule on its app id turns into a canvas widget: it
+# sits below windows, stays out of Alt-Tab, and you move it with the same mouse
+# chord that moves a window. driftwm forgets widgets when it exits, so the placed
+# stickers are written to $DRIFTWM_STICKERS_STATE/placed.json, and `restore` and
+# `watch` keep them across logins.
+#
+# Stickers are PNG/JPEG/SVG files in $DRIFTWM_STICKERS_DIR (default
 # ~/.local/share/driftwm-stickers), then in the presets shipped with the package.
 # A user sticker hides a preset with the same name. Every sticker is sized so its
 # longest side is $DRIFTWM_STICKERS_SIZE canvas units (default 256).
@@ -20,9 +30,14 @@
 # rofi -dmenu, ...) to use another; previews are wofi-only.
 set -euo pipefail
 
+APP_ID=org.driftwm.Sticker
 SIZE=${DRIFTWM_STICKERS_SIZE:-256}
 USER_DIR=${DRIFTWM_STICKERS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/driftwm-stickers}
 PRESET_DIR=${DRIFTWM_STICKERS_PRESETS:-}
+STATE_DIR=${DRIFTWM_STICKERS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/driftwm-stickers}
+REGISTRY=$STATE_DIR/placed.json
+# Seconds to wait for a sticker's window to show up before giving up on it.
+APPEAR_TIMEOUT=${DRIFTWM_STICKERS_TIMEOUT:-5}
 
 die() {
   echo "driftwm-stickers: $*" >&2
@@ -53,7 +68,7 @@ load_stickers() {
         STICKER_ORDER+=("$name")
       fi
     done < <(find -L "$dir" -maxdepth 3 -type f \
-      \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) -print0 | sort -z)
+      \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.svg' \) -print0 | sort -z)
   done < <(dirs)
 }
 
@@ -72,20 +87,93 @@ menu() {
   printf '%s\n' "$choice"
 }
 
-# The pointer's canvas position as "X Y", or nothing when this driftwm predates
-# `msg pointer` (the sticker then lands under the pointer at drop time).
-spot() {
-  driftwm msg pointer 2>/dev/null || true
+# ---- registry: the placed stickers, [{id, file, x, y, size, flip}] ----------------
+
+registry() { # prints the registry, [] when there is none yet
+  if [ -s "$REGISTRY" ]; then cat "$REGISTRY"; else echo '[]'; fi
 }
+
+# registry_edit JQ_FILTER [jq args...]: rewrite the registry through a filter.
+registry_edit() {
+  local filter=$1 tmp
+  shift
+  mkdir -p "$STATE_DIR"
+  tmp=$(mktemp "$STATE_DIR/.placed.XXXXXX")
+  registry | jq "$@" "$filter" >"$tmp" && mv "$tmp" "$REGISTRY" || { rm -f "$tmp"; return 1; }
+}
+
+# ---- driftwm ---------------------------------------------------------------------
+
+state() { driftwm msg --json state | jq '.Ok.State'; }
+
+# The pointer's canvas position as "X Y" (rounded; `move` takes whole numbers).
+pointer() {
+  driftwm msg --json cursor | jq -er '.Ok.Cursor.canvas | "\(.x | round) \(.y | round)"' ||
+    die "no pointer position (is the screen locked?)"
+}
+
+# The stickers on the canvas now, as lines "window-id<TAB>sticker-id<TAB>x<TAB>y<TAB>w<TAB>h".
+live() {
+  state | jq -r --arg app "$APP_ID" '
+    .windows[] | select(.app_id == $app and (.title | startswith("sticker:")))
+    | [.id, (.title | ltrimstr("sticker:")), .position[0], .position[1], .size[0], .size[1]] | @tsv'
+}
+
+# The window id of sticker ID, once it is on the canvas.
+wait_for_window() {
+  local id=$1 wid i
+  for ((i = 0; i < APPEAR_TIMEOUT * 20; i++)); do
+    wid=$(live | awk -F'\t' -v id="$id" '$2 == id { print $1; exit }')
+    if [ -n "$wid" ]; then
+      echo "$wid"
+      return 0
+    fi
+    sleep 0.05
+  done
+  return 1
+}
+
+# spawn_sticker ID FILE SIZE FLIP(true|false)
+spawn_sticker() {
+  local id=$1 file=$2 size=$3 flip=$4 flags=()
+  [ "$flip" = true ] && flags+=(--flip)
+  setsid -f driftwm-sticker-window "$file" --title "sticker:$id" --size "$size" "${flags[@]}" \
+    >/dev/null 2>&1
+}
+
+# show_sticker ID FILE SIZE FLIP X Y: open the sticker's window, put its centre on the canvas
+# point X Y, then reveal it. The window rule opens it fully transparent, so it never
+# shows up at the wrong place first.
+show_sticker() {
+  local id=$1 file=$2 size=$3 flip=$4 x=$5 y=$6 wid
+  spawn_sticker "$id" "$file" "$size" "$flip"
+  wid=$(wait_for_window "$id") || die "the window for '${file##*/}' never appeared (is the widget rule installed? see README)"
+  driftwm msg move --id "$wid" -- "$x" "$y" >/dev/null || die "driftwm would not move the sticker"
+  driftwm msg opacity --id "$wid" 1 >/dev/null || true
+}
+
+# ---- commands ------------------------------------------------------------------------
+
+new_id() { printf '%x%04x' "$(date +%s)" "$RANDOM"; }
 
 # drop FILE [X Y]
 drop() {
-  local file=$1
+  local file=$1 x y id at
   shift
   [ -f "$file" ] || die "no such file: $file"
   file=$(realpath "$file")
-  # shellcheck disable=SC2086 # "X Y" is two words on purpose
-  driftwm msg decal add "$file" $* --fit "$SIZE" >/dev/null || die "driftwm refused $file"
+  if [ $# -ge 2 ]; then
+    x=$1
+    y=$2
+  else
+    at=$(pointer)
+    x=${at% *}
+    y=${at#* }
+  fi
+  id=$(new_id)
+  show_sticker "$id" "$file" "$SIZE" false "$x" "$y"
+  registry_edit '. + [{id: $id, file: $file, x: $x, y: $y, size: $size, flip: false}]' \
+    --arg id "$id" --arg file "$file" --argjson x "$x" --argjson y "$y" --argjson size "$SIZE"
 }
 
 cmd_pick() {
@@ -93,37 +181,137 @@ cmd_pick() {
   [ "${#STICKER_ORDER[@]}" -gt 0 ] || die "no stickers found; put PNGs in $USER_DIR"
   # Note the spot before the menu opens: choosing with the mouse moves the pointer.
   local name at
-  at=$(spot)
+  at=$(pointer)
   name=$(for name in "${STICKER_ORDER[@]}"; do
     printf '%s\t%s\n' "$name" "${STICKER_PATH[$name]}"
   done | menu sticker)
   [ -n "$name" ] || exit 0
   [ -n "${STICKER_PATH[$name]:-}" ] || die "no sticker named '$name'"
+  # shellcheck disable=SC2086 # "X Y" is two words on purpose
   drop "${STICKER_PATH[$name]}" $at
 }
 
+# The sticker under the pointer, as its `live` line; the smallest one when several
+# overlap, which is the one you can still see and aim at.
+sticker_under_pointer() {
+  local at px py
+  at=$(pointer)
+  px=${at% *}
+  py=${at#* }
+  live | awk -F'\t' -v px="$px" -v py="$py" '
+    { dx = px - $3; dy = py - $4; if (dx < 0) dx = -dx; if (dy < 0) dy = -dy }
+    dx <= $5 / 2 && dy <= $6 / 2 { area = $5 * $6; if (best == "" || area < min) { best = $0; min = area } }
+    END { if (best != "") print best }'
+}
+
+# forget_sticker WINDOW-ID STICKER-ID: close its window and drop it from the registry.
+forget_sticker() {
+  driftwm msg close --id "$1" >/dev/null || true
+  registry_edit 'map(select(.id != $id))' --arg id "$2"
+}
+
 cmd_remove() {
+  local line wid id
   if [ "${1:-}" != "--pick" ]; then
-    driftwm msg decal remove >/dev/null || die "no sticker under the pointer"
+    line=$(sticker_under_pointer)
+    [ -n "$line" ] || die "no sticker under the pointer"
+    IFS=$'\t' read -r wid id _ <<<"$line"
+    forget_sticker "$wid" "$id"
     return
   fi
-  local rows choice id
-  rows=$(driftwm msg --json decal list |
-    jq -r '.Ok.Decals[] | "\(.id): \(.path | split("/") | last)\t\(.path)"')
+  local rows choice
+  rows=$(registry | jq -r '.[] | "\(.id): \(.file | split("/") | last)\t\(.file)"')
   [ -n "$rows" ] || die "no stickers placed"
   choice=$(printf '%s\n' "$rows" | menu remove)
   [ -n "$choice" ] || exit 0
   id=${choice%%:*}
-  driftwm msg decal remove "$id" >/dev/null
+  wid=$(live | awk -F'\t' -v id="$id" '$2 == id { print $1; exit }')
+  if [ -n "$wid" ]; then forget_sticker "$wid" "$id"; else registry_edit 'map(select(.id != $id))' --arg id "$id"; fi
+}
+
+# Mirror a sticker: the window is a still image, so it is re-opened mirrored in place.
+cmd_flip() {
+  local line wid id x y file size flip
+  line=$(sticker_under_pointer)
+  [ -n "$line" ] || die "no sticker under the pointer"
+  IFS=$'\t' read -r wid id x y _ <<<"$line"
+  read -r file size flip < <(registry | jq -r --arg id "$id" \
+    '.[] | select(.id == $id) | "\(.file) \(.size) \(.flip)"') || true
+  [ -n "${file:-}" ] || die "sticker $id is not in the registry; remove it and place it again"
+  if [ "$flip" = true ]; then flip=false; else flip=true; fi
+  driftwm msg close --id "$wid" >/dev/null || true
+  show_sticker "$id" "$file" "$size" "$flip" "$x" "$y"
+  registry_edit 'map(if .id == $id then .flip = ($flip == "true") else . end)' --arg id "$id" --arg flip "$flip"
+}
+
+cmd_list() {
+  registry | jq -r '.[] | "\(.id)\t\(.x) \(.y)\t\(.file)"'
+}
+
+# Bring back the stickers that are in the registry but not on the canvas. Windows are
+# opened all at once and placed as they appear.
+cmd_restore() {
+  local id file x y size flip pending=() have
+  have=$(live | cut -f2)
+  while IFS=$'\t' read -r id file x y size flip; do
+    grep -qx "$id" <<<"$have" && continue
+    if [ ! -f "$file" ]; then
+      echo "driftwm-stickers: $file is gone, skipping sticker $id" >&2
+      continue
+    fi
+    spawn_sticker "$id" "$file" "$size" "$flip"
+    pending+=("$id	$x	$y")
+  done < <(registry | jq -r '.[] | [.id, .file, .x, .y, .size, .flip] | @tsv')
+  local wid
+  for id in "${pending[@]}"; do
+    IFS=$'\t' read -r id x y <<<"$id"
+    if wid=$(wait_for_window "$id"); then
+      driftwm msg move --id "$wid" -- "$x" "$y" >/dev/null || true
+      driftwm msg opacity --id "$wid" 1 >/dev/null || true
+    else
+      echo "driftwm-stickers: sticker $id never appeared" >&2
+    fi
+  done
+}
+
+# Follow driftwm's state and keep each placed sticker's saved position where the
+# sticker is now. Only stickers that are on the canvas are updated, so a logout
+# (every window closing) never empties the registry; only `remove` does.
+cmd_watch() {
+  local snapshot pending="" rc
+  driftwm msg --json subscribe |
+    jq -c --unbuffered --arg app "$APP_ID" '
+      [.Ok.State.windows[]? | select(.app_id == $app and (.title | startswith("sticker:")))
+       | {id: (.title | ltrimstr("sticker:")), x: .position[0], y: .position[1]}]' |
+    awk '$0 != prev && $0 != "[]" { print; fflush(); prev = $0 }' |
+    while true; do
+      # A drag streams a snapshot per frame; save once it has been still for a second.
+      if read -r -t 1 snapshot; then
+        pending=$snapshot
+      else
+        rc=$?
+        if [ -n "$pending" ]; then
+          # Stickers with no window right now (not yet restored) keep what they had.
+          registry_edit 'map(. as $s | (first($moved[] | select(.id == $s.id)) // null) as $m
+                             | if $m then .x = $m.x | .y = $m.y else . end)' \
+            --argjson moved "$pending" || true
+          pending=""
+        fi
+        # A timeout is rc > 128; anything else is the stream ending (driftwm exited).
+        [ "$rc" -gt 128 ] || break
+      fi
+    done
 }
 
 case "${1:-pick}" in
   pick) cmd_pick ;;
-  add) [ -n "${2:-}" ] || die "usage: driftwm-stickers add FILE"; drop "$2" ;;
+  add) [ -n "${2:-}" ] || die "usage: driftwm-stickers add FILE [X Y]"; shift; drop "$@" ;;
   remove) shift; cmd_remove "$@" ;;
-  flip) driftwm msg decal flip >/dev/null || die "no sticker under the pointer" ;;
-  list) driftwm msg decal list ;;
+  flip) cmd_flip ;;
+  list) cmd_list ;;
+  restore) cmd_restore ;;
+  watch) cmd_watch ;;
   dirs) dirs ;;
-  -h | --help | help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help | help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1' (try --help)" ;;
 esac
