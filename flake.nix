@@ -35,7 +35,8 @@
             preFixup = ''
               wrapProgram $out/bin/driftwm-sticker-window "''${gappsWrapperArgs[@]}"
               wrapProgram $out/bin/driftwm-stickers \
-                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wofi pkgs.jq pkgs.findutils pkgs.coreutils pkgs.gawk pkgs.util-linux ]}:$out/bin \
+                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wofi pkgs.jq pkgs.findutils pkgs.coreutils pkgs.gawk pkgs.util-linux ]} \
+                --suffix PATH : $out/bin \
                 --set-default DRIFTWM_STICKERS_PRESETS $out/share/driftwm-stickers/presets
             '';
             doInstallCheck = true;
