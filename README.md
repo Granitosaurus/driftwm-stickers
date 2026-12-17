@@ -23,10 +23,11 @@ driftwm-stickers add FILE   # drop a specific image
 driftwm-stickers remove     # remove the topmost sticker under the pointer
 driftwm-stickers remove --pick   # choose one to remove from a menu
 driftwm-stickers flip       # mirror the sticker under the pointer (again to undo)
+driftwm-stickers grow       # make it bigger (shrink: smaller), keeping its centre
 driftwm-stickers list
 ```
 
-Three things go in `~/.config/driftwm/config.toml`. The rule turns the sticker windows into
+Four things go in `~/.config/driftwm/config.toml`. The rule turns the sticker windows into
 movable widgets and opens them invisible, so a sticker never flashes at the wrong spot
 before it is placed:
 
@@ -39,12 +40,23 @@ autostart = ["driftwm-stickers restore", "driftwm-stickers watch"]
 "mod+x" = "spawn driftwm-stickers remove"
 "mod+z" = "spawn driftwm-stickers flip"
 
+# Mod+Shift+scroll over a sticker resizes it, one step per notch (quiet when there is none).
+[mouse.anywhere]
+"mod+shift+wheel-up" = "spawn driftwm-stickers grow"
+"mod+shift+wheel-down" = "spawn driftwm-stickers shrink"
+
 [[window_rules]]
 app_id = "org.driftwm.Sticker"
 widget = "movable"
 decoration = "none"
 opacity = 0
+snap = false   # needs a driftwm with the `snap` rule; leave it out on stock driftwm
 ```
+
+`snap = false` stops stickers snapping to each other while you drag them, which is what you want
+for pictures laid out by hand. Stock driftwm has no such rule yet (it is in the
+[Granitosaurus fork](https://github.com/Granitosaurus/driftwm)); without it stickers still work,
+they just dock to one another when dragged close.
 
 The drop point is the pointer's spot when the menu opens, so aim first, then pick
 with the mouse or keyboard.
@@ -68,13 +80,17 @@ The menu is [wofi](https://hg.sr.ht/~scoopta/wofi) with image previews. Set
 `DRIFTWM_STICKERS_MENU` to another dmenu-style command (`fuzzel --dmenu`,
 `rofi -dmenu`) to swap it; those show names without previews.
 
-`remove` and `flip` act on the sticker under the pointer. Where several overlap, that is
+`remove`, `flip`, `grow` and `shrink` act on the sticker under the pointer. Where several overlap, that is
 the smallest one, and of equal size the newest. `remove --pick` chooses from a menu. A
 sticker is a window you can't focus, so `mod+q` does not remove it.
 
-Things to know about windows as stickers: a sticker takes about a second to appear, it takes
-clicks like any widget, and it is not animated. Each one is its own tiny process (about
-1 MB of private memory; the window talks Wayland directly, with no toolkit).
+Things to know about windows as stickers: a sticker appears in a fraction of a second (a big one a
+little longer), it takes clicks like any widget, and it is not animated. Each one is its own tiny
+process, about 1 MB of private memory however big it is shown (the window talks Wayland directly,
+with no toolkit, and hands the memory it used for decoding back after each redraw). Flip and
+resize are done by the running window itself, so they take well under 100 ms and never flash.
+A sticker is drawn at twice its size when it is small and the picture has the detail, and 1:1 when
+it is big, so a huge sticker costs the pixels you see.
 
 ## Install
 
@@ -112,4 +128,5 @@ that `restore` reads. It refuses to overwrite an existing registry and never tou
   into the sticker folder and drops the result, model pluggable).
 - A "jump to sticker" picker (`driftwm msg camera X Y` on the chosen sticker).
 - Animated stickers (GIF/WebP): a window can play them where the old decals could not.
-- Resizing a placed sticker (`msg resize` works on it; the picture would need to follow).
+- Resizing by dragging an edge. The resize margin is off on purpose (a sticker is a fixed picture, and the
+  edge cursors got in the way); use the wheel, or `driftwm msg resize`.
