@@ -9,6 +9,7 @@ license = "MIT"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client"] }
 rustix = { version = "0.38", default-features = false, features = ["fs", "std", "event"] }
+libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [profile.release]

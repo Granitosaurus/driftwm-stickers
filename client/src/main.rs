@@ -51,6 +51,15 @@ fn would_block(e: &WaylandError) -> bool {
     matches!(e, WaylandError::Io(io) if io.kind() == std::io::ErrorKind::WouldBlock)
 }
 
+/// Give memory the allocator has freed but kept back to the system.
+fn release_memory() {
+    // SAFETY: `malloc_trim` takes no pointers and only returns free memory to the OS.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 fn die(msg: &str) -> ! {
     eprintln!("driftwm-sticker-window: {msg}");
     exit(1)
@@ -235,6 +244,10 @@ impl State {
         if let Some(old) = self.buffer.replace(buffer) {
             old.destroy();
         }
+        // Decoding and resizing leave the allocator holding megabytes it no longer uses; a resting
+        // sticker should cost what its buffer costs.
+        drop(picture);
+        release_memory();
     }
 }
 
@@ -355,7 +368,9 @@ impl Drop for Control {
 /// `driftwm-sticker-window send SOCKET MESSAGE...`: tell a running sticker window (started with
 /// --control SOCKET) what to do. Exits 1 when nothing is listening there.
 fn send_command(args: &[String]) -> ! {
-    let [socket, words @ ..] = args else { die("usage: driftwm-sticker-window send SOCKET MESSAGE...") };
+    let [socket, words @ ..] = args else {
+        die("usage: driftwm-sticker-window send SOCKET MESSAGE...")
+    };
     let sender = UnixDatagram::unbound().unwrap_or_else(|e| die(&e.to_string()));
     match sender.send_to(words.join(" ").as_bytes(), socket) {
         Ok(_) => exit(0),

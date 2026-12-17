@@ -68,6 +68,7 @@ name = "driftwm-sticker-window"
 version = "0.2.0"
 dependencies = [
  "image",
+ "libc",
  "rustix 0.38.44",
  "wayland-client",
  "wayland-protocols",
