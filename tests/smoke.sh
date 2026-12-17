@@ -208,10 +208,12 @@ reset
 echo '[{"id":"a","file":"/f/a.png","x":0,"y":0,"size":256,"flip":false},{"id":"b","file":"/f/b.png","x":5,"y":5,"size":256,"flip":false}]' >"$reg"
 # Two snapshots, then the stream ends (driftwm exiting): only `a` is on the canvas.
 for pos in '[1,1]' '[40,-60]'; do
-  echo "{\"State\":{\"windows\":[{\"id\":1,\"app_id\":\"org.driftwm.Sticker\",\"title\":\"sticker:a\",\"position\":$pos,\"size\":[256,256]},{\"id\":2,\"app_id\":\"kitty\",\"title\":\"x\",\"position\":[9,9],\"size\":[1,1]}]}}"
+  echo "{\"State\":{\"windows\":[{\"id\":1,\"app_id\":\"org.driftwm.Sticker\",\"title\":\"sticker:a\",\"position\":$pos,\"size\":$([ "$pos" = '[40,-60]' ] && echo '[300,180]' || echo '[256,256]')},{\"id\":2,\"app_id\":\"kitty\",\"title\":\"x\",\"position\":[9,9],\"size\":[1,1]}]}}"
 done >"$FAKE_STREAM"
 timeout 10 "$stickers" watch || fail "watch ends when the stream ends"
 [ "$(registry '[.[] | select(.id == "a") | .x, .y] | @csv' | tr -d '"')" = "40,-60" ] || fail "watch saves where a sticker was moved to: $(cat "$reg")"
+[ "$(registry '.[] | select(.id == "a") | .size')" = 300 ] || fail "watch saves the size a sticker was dragged to (its longest side): $(cat "$reg")"
+[ "$(registry '.[] | select(.id == "b") | .size')" = 256 ] || fail "and leaves the size of one with no window alone"
 [ "$(registry '[.[] | select(.id == "b") | .x, .y] | @csv' | tr -d '"')" = "5,5" ] || fail "watch keeps stickers that have no window right now"
 : >"$FAKE_STREAM"
 timeout 10 "$stickers" watch || fail "an empty stream is fine"

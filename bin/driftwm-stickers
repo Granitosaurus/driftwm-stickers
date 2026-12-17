@@ -345,14 +345,15 @@ watch_stream() {
   driftwm msg --json subscribe |
     jq -c --unbuffered --arg app "$APP_ID" '
       [(.State // .Ok.State // empty).windows[]? | select(.app_id == $app and (.title | startswith("sticker:")))
-       | {id: (.title | ltrimstr("sticker:")), x: .position[0], y: .position[1]}]' |
+       | {id: (.title | ltrimstr("sticker:")), x: .position[0], y: .position[1],
+          size: ([.size[0], .size[1]] | max)}]' |
     awk '$0 != prev && $0 != "[]" { print; fflush(); prev = $0 }'
 }
 export -f watch_stream
 export APP_ID
 
-# Follow driftwm's state and keep each placed sticker's saved position where the
-# sticker is now. Only stickers that are on the canvas are updated, so a logout
+# Follow driftwm's state and keep each placed sticker's saved position and size what the
+# sticker is now (a drag with a resize binding changes the size). Only stickers that are on the canvas are updated, so a logout
 # (every window closing) never empties the registry; only `remove` does.
 # Not local: the EXIT trap runs after cmd_watch has returned.
 producer=
@@ -372,7 +373,7 @@ cmd_watch() {
       if [ -n "$pending" ]; then
         # Stickers with no window right now (not yet restored) keep what they had.
         registry_edit 'map(. as $s | (first($moved[] | select(.id == $s.id)) // null) as $m
-                           | if $m then .x = $m.x | .y = $m.y else . end)' \
+                           | if $m then .x = $m.x | .y = $m.y | .size = $m.size else . end)' \
           --argjson moved "$pending" || true
         pending=""
       fi

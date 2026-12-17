@@ -54,13 +54,24 @@ app_id = "org.driftwm.Sticker"
 widget = "movable"
 decoration = "none"
 opacity = 0
-snap = false   # needs a driftwm with the `snap` rule; leave it out on stock driftwm
+snap = false                # needs a driftwm with this rule: stickers do not dock to each other
+resize_on_border = false    # needs it too: no edge cursors on a sticker (it is a picture)
+preserve_aspect_ratio = true  # a resize drag keeps the picture's proportions
 ```
 
-`snap = false` stops stickers snapping to each other while you drag them, which is what you want
-for pictures laid out by hand. Stock driftwm has no such rule yet (it is in the
-[Granitosaurus fork](https://github.com/Granitosaurus/driftwm)); without it stickers still work,
-they just dock to one another when dragged close.
+**Resizing by dragging** is the compositor's own window resize: whatever you bind `resize-window` to
+(`"mod+middle" = "resize-window"` in the default config; with a keyd that turns a key into a middle
+button, that key). The picture is redrawn as you drag, quickly while it moves and properly when you
+pause, and the new size is saved for the next login. With `resize_on_border = false` the edges show
+no resize cursor, so this binding is the way to resize by hand; `grow` and `shrink` are the keyboard
+way.
+
+`snap = false` stops stickers docking to each other while you drag them, which is what you want
+for pictures laid out by hand, and `resize_on_border = false` removes the resize cursors from their
+edges. Stock driftwm has neither rule yet (both are in the
+[Granitosaurus fork](https://github.com/Granitosaurus/driftwm), where unknown rule keys are
+otherwise an error, so leave them out on stock driftwm). Without them stickers still work: they
+dock to one another when dragged close, and show a resize cursor at their edges.
 
 The drop point is the pointer's spot when the menu opens, so aim first, then pick
 with the mouse or keyboard.
@@ -132,5 +143,3 @@ that `restore` reads. It refuses to overwrite an existing registry and never tou
   into the sticker folder and drops the result, model pluggable).
 - A "jump to sticker" picker (`driftwm msg camera X Y` on the chosen sticker).
 - Animated stickers (GIF/WebP): a window can play them where the old decals could not.
-- Resizing by dragging an edge. The resize margin is off on purpose (a sticker is a fixed picture, and the
-  edge cursors got in the way); use the wheel or `driftwm-stickers grow` / `shrink`.

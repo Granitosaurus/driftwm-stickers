@@ -8,6 +8,10 @@
 //! The image is scaled so its longest side is N logical pixels (default 256) and the
 //! window is exactly that size. --flip mirrors it left to right.
 //!
+//! The window takes whatever size the compositor offers (a resize drag with a mouse binding): while
+//! the drag lasts it redraws quickly from a decoded copy it keeps only for that, and once the
+//! pointer rests it draws the picture properly and lets the copy go.
+//!
 //! With --control, the window listens on a Unix datagram socket for one-line commands, so
 //! a sticker can be flipped or resized in place instead of being closed and reopened:
 //!
@@ -42,6 +46,12 @@ const APP_ID: &str = "org.driftwm.Sticker";
 /// or a zoomed canvas. Bigger stickers are drawn 1:1: four times the pixels cost seconds and
 /// tens of MB and show nothing a picture that size does not already have.
 const SHARP_UP_TO: u32 = 600;
+/// While a resize drag is going on, how long a pause counts as the end of it: the picture is then
+/// drawn properly and the decoded copy is let go.
+const SETTLE_MS: i32 = 300;
+/// The decoded copy kept for resizing never has a longer side than this, so a big picture cannot
+/// make a resizing sticker cost much.
+const MAX_SOURCE: u32 = 2048;
 /// A sticker cannot be made smaller or bigger than this (longest side, logical pixels).
 const SIZE_LIMITS: (u32, u32) = (16, 4096);
 
@@ -123,6 +133,7 @@ struct Rendered {
 }
 
 impl Rendered {
+    #[cfg(test)]
     fn logical(&self) -> (i32, i32) {
         (
             self.width.div_ceil(self.scale) as i32,
@@ -141,24 +152,49 @@ fn buffer_scale(longest: u32, source: u32) -> u32 {
     }
 }
 
-/// Decode `path`, scale it so its longest side is `longest` logical pixels (up or down), and
-/// optionally mirror it.
-fn render(path: &str, longest: u32, flip: bool) -> Result<Rendered, String> {
+/// How carefully a picture is drawn: a resize drag needs speed, a resting sticker needs looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Quality {
+    /// Plain bilinear at one buffer pixel per logical pixel.
+    Draft,
+    /// Smooth resampling, twice as sharp where the picture has the detail.
+    Final,
+}
+
+/// Decode `path`. A picture longer than [`MAX_SOURCE`] is brought down to it.
+fn decode(path: &str) -> Result<RgbaImage, String> {
     let img = image::open(path)
         .map_err(|e| format!("{path}: {e}"))?
         .into_rgba8();
     let (w, h) = img.dimensions();
-    let scale = buffer_scale(longest, w.max(h));
-    let target = longest * scale;
-    let ratio = target as f64 / w.max(h) as f64;
+    if w.max(h) <= MAX_SOURCE {
+        return Ok(img);
+    }
+    let ratio = MAX_SOURCE as f64 / w.max(h) as f64;
+    let (nw, nh) = (
+        ((w as f64 * ratio).round() as u32).max(1),
+        ((h as f64 * ratio).round() as u32).max(1),
+    );
+    Ok(imageops::resize(&img, nw, nh, FilterType::Triangle))
+}
+
+/// Scale `src` so its longest side is `longest` logical pixels (up or down), and optionally
+/// mirror it.
+fn shape(src: &RgbaImage, longest: u32, flip: bool, quality: Quality) -> Rendered {
+    let (w, h) = src.dimensions();
+    let (scale, filter) = match quality {
+        Quality::Draft => (1, FilterType::Triangle),
+        Quality::Final => (buffer_scale(longest, w.max(h)), FilterType::CatmullRom),
+    };
+    let ratio = (longest * scale) as f64 / w.max(h) as f64;
     let (nw, nh) = (
         ((w as f64 * ratio).round() as u32).max(1),
         ((h as f64 * ratio).round() as u32).max(1),
     );
     let img = if (nw, nh) == (w, h) {
-        img
+        src.clone()
     } else {
-        imageops::resize(&img, nw, nh, FilterType::CatmullRom)
+        imageops::resize(src, nw, nh, filter)
     };
     let img = if flip {
         imageops::flip_horizontal(&img)
@@ -166,11 +202,23 @@ fn render(path: &str, longest: u32, flip: bool) -> Result<Rendered, String> {
         img
     };
     let (width, height) = img.dimensions();
-    Ok(Rendered {
+    Rendered {
         data: to_argb8888_premultiplied(&img),
         width,
         height,
         scale,
+    }
+}
+
+/// Decode `path` and draw it properly at `longest` logical pixels.
+fn render(path: &str, longest: u32, flip: bool) -> Result<Rendered, String> {
+    Ok(shape(&decode(path)?, longest, flip, Quality::Final))
+}
+
+/// Whether an xdg_toplevel `configure`'s state list (native-endian u32s) says the user is resizing.
+fn is_resizing(states: &[u8]) -> bool {
+    states.chunks_exact(4).any(|c| {
+        u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == xdg_toplevel::State::Resizing as u32
     })
 }
 
@@ -207,6 +255,8 @@ fn parse_command(line: &str) -> Option<Command> {
 
 struct State {
     surface: wl_surface::WlSurface,
+    /// Held so the object lives as long as the window.
+    #[allow(dead_code)]
     toplevel: xdg_toplevel::XdgToplevel,
     shm: wl_shm::WlShm,
     buffer: Option<wl_buffer::WlBuffer>,
@@ -214,9 +264,41 @@ struct State {
     first: Option<Rendered>,
     configured: bool,
     running: bool,
+    file: String,
+    /// The longest side now shown, in logical pixels, and whether it is mirrored.
+    longest: u32,
+    flip: bool,
+    /// The decoded picture, kept while a resize drag needs it.
+    cache: Option<RgbaImage>,
+    /// The size the compositor last asked for, not yet acted on, and whether it is a drag's.
+    want: Option<(i32, i32)>,
+    resizing: bool,
+    /// The picture on screen was drawn in a hurry and wants drawing properly.
+    draft: bool,
 }
 
 impl State {
+    /// Draw the picture again at the current size and mirroring. `keep` leaves the decoded copy
+    /// in memory for the next redraw (a drag); otherwise it goes, and the allocator's spare
+    /// memory with it.
+    fn redraw(&mut self, qh: &QueueHandle<Self>, quality: Quality, keep: bool) {
+        let source = match self.cache.take() {
+            Some(source) => source,
+            None => match decode(&self.file) {
+                Ok(source) => source,
+                Err(e) => return eprintln!("driftwm-sticker-window: {e}"),
+            },
+        };
+        let picture = shape(&source, self.longest, self.flip, quality);
+        self.draft = quality == Quality::Draft;
+        if keep {
+            self.cache = Some(source);
+        } else {
+            drop(source);
+        }
+        self.present(qh, picture);
+    }
+
     /// Show `picture`: a new buffer replaces the old one, and the window takes the new size.
     fn present(&mut self, qh: &QueueHandle<Self>, picture: Rendered) {
         let fd = memfd_create("driftwm-sticker", MemfdFlags::CLOEXEC)
@@ -232,11 +314,6 @@ impl State {
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, qh, ());
         pool.destroy();
 
-        let (logical_w, logical_h) = picture.logical();
-        // A fixed size: nothing resamples the picture when the compositor offers another one,
-        // and a widget that takes one size only gets no resize margin from driftwm.
-        self.toplevel.set_min_size(logical_w, logical_h);
-        self.toplevel.set_max_size(logical_w, logical_h);
         self.surface.set_buffer_scale(picture.scale as i32);
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.damage(0, 0, i32::MAX, i32::MAX);
@@ -247,7 +324,9 @@ impl State {
         // Decoding and resizing leave the allocator holding megabytes it no longer uses; a resting
         // sticker should cost what its buffer costs.
         drop(picture);
-        release_memory();
+        if self.cache.is_none() {
+            release_memory();
+        }
     }
 }
 
@@ -296,8 +375,21 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Close = event {
-            state.running = false;
+        match event {
+            xdg_toplevel::Event::Close => state.running = false,
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                // 0 x 0 means "pick your own size". Acted on in the main loop, once, however
+                // many of these a drag sends.
+                if width > 0 && height > 0 {
+                    state.want = Some((width, height));
+                }
+                state.resizing = is_resizing(&states);
+            }
+            _ => {}
         }
     }
 }
@@ -387,9 +479,7 @@ fn main() {
         send_command(&argv[1..]);
     }
     let args = parse_args();
-    let (mut longest, mut flip) = (args.size, args.flip);
-    let first = render(&args.file, longest, flip).unwrap_or_else(|e| die(&e));
-    let (logical_w, logical_h) = first.logical();
+    let first = render(&args.file, args.size, args.flip).unwrap_or_else(|e| die(&e));
 
     let conn = Connection::connect_to_env()
         .unwrap_or_else(|e| die(&format!("cannot reach the compositor: {e}")));
@@ -412,8 +502,6 @@ fn main() {
     let toplevel = xdg.get_toplevel(&qh, ());
     toplevel.set_title(args.title);
     toplevel.set_app_id(APP_ID.to_string());
-    toplevel.set_min_size(logical_w, logical_h);
-    toplevel.set_max_size(logical_w, logical_h);
     surface.commit();
 
     let control = args.control.as_deref().map(Control::bind);
@@ -425,6 +513,13 @@ fn main() {
         first: Some(first),
         configured: false,
         running: true,
+        file: args.file,
+        longest: args.size,
+        flip: args.flip,
+        cache: None,
+        want: None,
+        resizing: false,
+        draft: false,
     };
 
     while state.running {
@@ -434,6 +529,19 @@ fn main() {
         // The compositor may just have closed the window: do not go back to sleep on that.
         if !state.running {
             break;
+        }
+        // The compositor offered a size (a resize drag): follow it. A drag sends many; this acts on
+        // the last of them, drawing in a hurry while it goes on.
+        if let (true, Some((w, h))) = (state.configured, state.want.take()) {
+            let longest = (w.max(h) as u32).clamp(SIZE_LIMITS.0, SIZE_LIMITS.1);
+            if longest != state.longest {
+                state.longest = longest;
+                let drag = state.resizing;
+                let quality = if drag { Quality::Draft } else { Quality::Final };
+                state.redraw(&qh, quality, drag);
+            } else if !state.resizing && state.draft {
+                state.redraw(&qh, Quality::Final, false);
+            }
         }
         // A full socket is not an error: wait for it to drain, with the requests still queued.
         let flush_blocked = match queue.flush() {
@@ -447,6 +555,7 @@ fn main() {
         };
 
         // Sleep until the compositor or the control socket has something to say.
+        let timed_out;
         let (wayland_ready, control_ready) = {
             let wayland_fd = guard.connection_fd();
             let wayland_flags = if flush_blocked {
@@ -458,11 +567,18 @@ fn main() {
             if let Some(c) = &control {
                 fds.push(PollFd::new(&c.socket, PollFlags::IN));
             }
-            match poll(&mut fds, -1) {
-                Ok(_) => {}
+            // Asleep for good, unless a drag has left work to settle.
+            let timeout = if state.cache.is_some() || state.draft {
+                SETTLE_MS
+            } else {
+                -1
+            };
+            let ready = match poll(&mut fds, timeout) {
+                Ok(n) => n,
                 Err(Errno::INTR) => continue,
                 Err(e) => die(&format!("poll: {e}")),
-            }
+            };
+            timed_out = ready == 0;
             (
                 fds[0].revents().contains(PollFlags::IN),
                 fds.get(1)
@@ -479,19 +595,25 @@ fn main() {
             drop(guard);
         }
 
+        // A pause after a drag: draw the picture properly, and let the decoded copy go.
+        if timed_out && state.configured {
+            if state.draft {
+                state.redraw(&qh, Quality::Final, false);
+            } else if state.cache.take().is_some() {
+                release_memory();
+            }
+        }
+
         if let (true, Some(c)) = (control_ready, &control) {
             let mut changed = false;
             for command in c.pending() {
                 match command {
-                    Command::Flip(on) => changed |= std::mem::replace(&mut flip, on) != on,
-                    Command::Size(n) => changed |= std::mem::replace(&mut longest, n) != n,
+                    Command::Flip(on) => changed |= std::mem::replace(&mut state.flip, on) != on,
+                    Command::Size(n) => changed |= std::mem::replace(&mut state.longest, n) != n,
                 }
             }
             if changed && state.configured {
-                match render(&args.file, longest, flip) {
-                    Ok(picture) => state.present(&qh, picture),
-                    Err(e) => eprintln!("driftwm-sticker-window: {e}"),
-                }
+                state.redraw(&qh, Quality::Final, false);
             }
         }
     }
@@ -595,6 +717,68 @@ mod tests {
             "left pixel is now the blue one, as B G R A"
         );
         assert_eq!(&shown.data[4..8], &[0, 0, 255, 255]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_draft_is_drawn_at_one_pixel_per_logical_pixel_and_a_final_may_be_sharper() {
+        let src = RgbaImage::from_pixel(1000, 500, Rgba([9, 9, 9, 255]));
+        let draft = shape(&src, 200, false, Quality::Draft);
+        assert_eq!(
+            (draft.width, draft.height, draft.scale),
+            (200, 100, 1),
+            "a draft costs the pixels you see"
+        );
+        let fin = shape(&src, 200, false, Quality::Final);
+        assert_eq!(
+            (fin.width, fin.height, fin.scale),
+            (400, 200, 2),
+            "the final one has the detail to be twice as sharp"
+        );
+        assert_eq!(
+            draft.logical(),
+            fin.logical(),
+            "and both are the same size on screen"
+        );
+    }
+
+    #[test]
+    fn a_resize_drag_is_recognised_from_the_configure_state_list() {
+        let list = |states: &[xdg_toplevel::State]| -> Vec<u8> {
+            states
+                .iter()
+                .flat_map(|s| (*s as u32).to_ne_bytes())
+                .collect()
+        };
+        assert!(is_resizing(&list(&[
+            xdg_toplevel::State::Activated,
+            xdg_toplevel::State::Resizing
+        ])));
+        assert!(!is_resizing(&list(&[xdg_toplevel::State::Activated])));
+        assert!(!is_resizing(&[]), "an empty list is not a resize");
+        assert!(!is_resizing(&[3, 0]), "and half a word is not read");
+    }
+
+    #[test]
+    fn a_big_picture_is_brought_down_to_the_cap_when_decoded() {
+        let dir = scratch("cap");
+        let path = dir.join("huge.png");
+        RgbaImage::from_pixel(MAX_SOURCE * 2, MAX_SOURCE, Rgba([1, 2, 3, 255]))
+            .save(&path)
+            .unwrap();
+        assert_eq!(
+            decode(path.to_str().unwrap()).unwrap().dimensions(),
+            (MAX_SOURCE, MAX_SOURCE / 2),
+            "the copy kept for resizing is bounded"
+        );
+        let small = dir.join("small.png");
+        RgbaImage::from_pixel(10, 5, Rgba([1, 2, 3, 255]))
+            .save(&small)
+            .unwrap();
+        assert_eq!(
+            decode(small.to_str().unwrap()).unwrap().dimensions(),
+            (10, 5)
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
