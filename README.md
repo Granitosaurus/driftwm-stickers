@@ -39,8 +39,12 @@ autostart = ["driftwm-stickers restore", "driftwm-stickers watch"]
 "mod+s" = "spawn driftwm-stickers"
 "mod+x" = "spawn driftwm-stickers remove"
 "mod+z" = "spawn driftwm-stickers flip"
+# Resize the sticker under the pointer (quiet when there is none). Works on any keyboard.
+"mod+shift+equal" = "spawn driftwm-stickers grow"
+"mod+shift+minus" = "spawn driftwm-stickers shrink"
 
-# Mod+Shift+scroll over a sticker resizes it, one step per notch (quiet when there is none).
+# And with a mouse that has a notched wheel, Mod+Shift+scroll does the same. A touchpad or
+# TrackPoint scrolls continuously and never triggers wheel-up/down: use the keys above.
 [mouse.anywhere]
 "mod+shift+wheel-up" = "spawn driftwm-stickers grow"
 "mod+shift+wheel-down" = "spawn driftwm-stickers shrink"
