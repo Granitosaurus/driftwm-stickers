@@ -283,33 +283,47 @@ cmd_restore() {
   done
 }
 
+# The sticker windows in each state snapshot driftwm pushes, as one JSON line per change.
+# Exported so it can run under its own `setsid` (see cmd_watch).
+watch_stream() {
+  driftwm msg --json subscribe |
+    jq -c --unbuffered --arg app "$APP_ID" '
+      [(.State // .Ok.State // empty).windows[]? | select(.app_id == $app and (.title | startswith("sticker:")))
+       | {id: (.title | ltrimstr("sticker:")), x: .position[0], y: .position[1]}]' |
+    awk '$0 != prev && $0 != "[]" { print; fflush(); prev = $0 }'
+}
+export -f watch_stream
+export APP_ID
+
 # Follow driftwm's state and keep each placed sticker's saved position where the
 # sticker is now. Only stickers that are on the canvas are updated, so a logout
 # (every window closing) never empties the registry; only `remove` does.
+# Not local: the EXIT trap runs after cmd_watch has returned.
+producer=
 cmd_watch() {
-  local snapshot pending="" rc
-  driftwm msg --json subscribe |
-    jq -c --unbuffered --arg app "$APP_ID" '
-      [.Ok.State.windows[]? | select(.app_id == $app and (.title | startswith("sticker:")))
-       | {id: (.title | ltrimstr("sticker:")), x: .position[0], y: .position[1]}]' |
-    awk '$0 != prev && $0 != "[]" { print; fflush(); prev = $0 }' |
-    while true; do
-      # A drag streams a snapshot per frame; save once it has been still for a second.
-      if read -r -t 1 snapshot; then
-        pending=$snapshot
-      else
-        rc=$?
-        if [ -n "$pending" ]; then
-          # Stickers with no window right now (not yet restored) keep what they had.
-          registry_edit 'map(. as $s | (first($moved[] | select(.id == $s.id)) // null) as $m
-                             | if $m then .x = $m.x | .y = $m.y else . end)' \
-            --argjson moved "$pending" || true
-          pending=""
-        fi
-        # A timeout is rc > 128; anything else is the stream ending (driftwm exited).
-        [ "$rc" -gt 128 ] || break
+  local snapshot pending="" rc fd
+  # The stream runs as its own process group, so stopping `watch` stops all of it.
+  exec {fd}< <(exec setsid bash -c watch_stream)
+  producer=$!
+  trap '[ -z "$producer" ] || kill -- "-$producer" 2>/dev/null || true' EXIT
+  trap 'exit 143' TERM INT HUP
+  while true; do
+    # A drag streams a snapshot per frame; save once it has been still for a second.
+    if read -r -t 1 -u "$fd" snapshot; then
+      pending=$snapshot
+    else
+      rc=$?
+      if [ -n "$pending" ]; then
+        # Stickers with no window right now (not yet restored) keep what they had.
+        registry_edit 'map(. as $s | (first($moved[] | select(.id == $s.id)) // null) as $m
+                           | if $m then .x = $m.x | .y = $m.y else . end)' \
+          --argjson moved "$pending" || true
+        pending=""
       fi
-    done
+      # A timeout is rc > 128; anything else is the stream ending (driftwm exited).
+      [ "$rc" -gt 128 ] || break
+    fi
+  done
 }
 
 case "${1:-pick}" in

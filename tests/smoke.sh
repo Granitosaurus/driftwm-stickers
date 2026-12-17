@@ -21,7 +21,8 @@ case "$*" in
   "msg --json state") cat "$FAKE_STATE" ;;
   "msg --json cursor")
     printf '{"Ok":{"Cursor":{"x":1,"y":2,"output":"X","canvas":{"x":%s,"y":%s}}}}\n' "${POINTER_X:-12.4}" "${POINTER_Y:--40.2}" ;;
-  "msg --json subscribe") cat "$FAKE_STREAM" ;;
+  "msg --json subscribe")
+    if [ "$(head -c4 "$FAKE_STREAM")" = HOLD ]; then sleep 1234; else cat "$FAKE_STREAM"; fi ;;
   "msg close --id "*)
     args=$*
     jq --argjson id "${args##* }" '.Ok.State.windows |= map(select(.id != $id))' "$FAKE_STATE" >"$FAKE_STATE.tmp"
@@ -140,7 +141,7 @@ reset
 echo '[{"id":"a","file":"/f/a.png","x":0,"y":0,"size":256,"flip":false},{"id":"b","file":"/f/b.png","x":5,"y":5,"size":256,"flip":false}]' >"$reg"
 # Two snapshots, then the stream ends (driftwm exiting): only `a` is on the canvas.
 for pos in '[1,1]' '[40,-60]'; do
-  echo "{\"Ok\":{\"State\":{\"windows\":[{\"id\":1,\"app_id\":\"org.driftwm.Sticker\",\"title\":\"sticker:a\",\"position\":$pos,\"size\":[256,256]},{\"id\":2,\"app_id\":\"kitty\",\"title\":\"x\",\"position\":[9,9],\"size\":[1,1]}]}}}"
+  echo "{\"State\":{\"windows\":[{\"id\":1,\"app_id\":\"org.driftwm.Sticker\",\"title\":\"sticker:a\",\"position\":$pos,\"size\":[256,256]},{\"id\":2,\"app_id\":\"kitty\",\"title\":\"x\",\"position\":[9,9],\"size\":[1,1]}]}}"
 done >"$FAKE_STREAM"
 timeout 10 "$stickers" watch || fail "watch ends when the stream ends"
 [ "$(registry '[.[] | select(.id == "a") | .x, .y] | @csv' | tr -d '"')" = "40,-60" ] || fail "watch saves where a sticker was moved to: $(cat "$reg")"
@@ -148,6 +149,14 @@ timeout 10 "$stickers" watch || fail "watch ends when the stream ends"
 : >"$FAKE_STREAM"
 timeout 10 "$stickers" watch || fail "an empty stream is fine"
 [ "$(registry length)" = 2 ] || fail "a logout (no stickers left) never empties the registry"
+
+# Stopping `watch` stops the stream behind it, too.
+reset
+echo '[]' >"$reg"
+echo 'HOLD' >"$FAKE_STREAM"
+timeout 2 "$stickers" watch || true
+sleep 0.3
+pgrep -f "sleep 1234" >/dev/null && { pkill -f "sleep 1234"; fail "watch left its stream running after being stopped"; }
 
 # --- misc -------------------------------------------------------------------------
 [ "$("$stickers" dirs | paste -sd,)" = "$tmp/user,$tmp/presets" ] || fail "dirs lists the user folder, then the presets"
