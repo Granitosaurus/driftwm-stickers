@@ -5,14 +5,15 @@ canvas, as landmarks and anchor points for clusters of windows.
 
 ![demo](demo.webp)
 
-A sticker is a driftwm **decal**: a still image the compositor draws at a canvas
-coordinate, below every window. It can't be dragged, snapped or tiled, stays out
-of Alt-Tab, and survives restarts. This repo is the thin layer on top: a menu to
-choose a sticker, preset images, and (later) generating new ones from a prompt.
-It needs a driftwm with `msg decal` (branch `decals` in the
-[Granitosaurus fork](https://github.com/Granitosaurus/driftwm)). Placing where
-the pointer was when the menu opened needs `msg pointer` (branch `decals-move`);
-without it the sticker lands under the pointer after you choose.
+A sticker is a small transparent window that a driftwm `widget = "movable"` window
+rule turns into a canvas widget: it sits below your windows, stays out of Alt-Tab,
+and you move it with the same mouse chord as a window (`mod+right` in the default
+config). This repo is the thin layer on top: a menu to choose a sticker, preset
+images, placement at the pointer, and keeping the stickers across restarts.
+
+It works with stock driftwm 0.22 or newer (`widget = "movable"`, `msg cursor`'s
+canvas position). It replaces the earlier version that used a compositor-drawn
+`msg decal`; upstream chose widgets over decals.
 
 ## Use
 
@@ -22,18 +23,69 @@ driftwm-stickers add FILE   # drop a specific image
 driftwm-stickers remove     # remove the topmost sticker under the pointer
 driftwm-stickers remove --pick   # choose one to remove from a menu
 driftwm-stickers flip       # mirror the sticker under the pointer (again to undo)
+driftwm-stickers grow       # make it bigger (shrink: smaller), keeping its centre
 driftwm-stickers list
 ```
 
-Bind it in `~/.config/driftwm/config.toml`. The drop point is the pointer's spot
-when the menu opens, so aim first, then pick with the mouse or keyboard:
+Four things go in `~/.config/driftwm/config.toml`. The rule turns the sticker windows into
+movable widgets and opens them invisible, so a sticker never flashes at the wrong spot
+before it is placed:
 
 ```toml
+# Top-level key: keep it above the [[window_rules]] tables.
+autostart = ["driftwm-stickers restore", "driftwm-stickers watch"]
+
 [keybindings]
 "mod+s" = "spawn driftwm-stickers"
 "mod+x" = "spawn driftwm-stickers remove"
 "mod+z" = "spawn driftwm-stickers flip"
+# Resize the sticker under the pointer (quiet when there is none). Works on any keyboard.
+"mod+shift+equal" = "spawn driftwm-stickers grow"
+"mod+shift+minus" = "spawn driftwm-stickers shrink"
+
+# And with a mouse that has a notched wheel, Mod+Shift+scroll does the same. A touchpad or
+# TrackPoint scrolls continuously and never triggers wheel-up/down: use the keys above.
+[mouse.anywhere]
+"mod+shift+wheel-up" = "spawn driftwm-stickers grow"
+"mod+shift+wheel-down" = "spawn driftwm-stickers shrink"
+
+[[window_rules]]
+app_id = "org.driftwm.Sticker"
+widget = "movable"
+decoration = "none"
+opacity = 0
+snap = false                # needs a driftwm with this rule: stickers do not dock to each other
+resize_on_border = false    # needs it too: no edge cursors on a sticker (it is a picture)
+preserve_aspect_ratio = true  # a resize drag keeps the picture's proportions
 ```
+
+**Resizing by dragging** is the compositor's own window resize: whatever you bind `resize-window` to
+(`"mod+middle" = "resize-window"` in the default config; with a keyd that turns a key into a middle
+button, that key). The picture is redrawn as you drag, quickly while it moves and properly when you
+pause, and the new size is saved for the next login. With `resize_on_border = false` the edges show
+no resize cursor, so this binding is the way to resize by hand; `grow` and `shrink` are the keyboard
+way.
+
+`snap = false` stops stickers docking to each other while you drag them, which is what you want
+for pictures laid out by hand, and `resize_on_border = false` removes the resize cursors from their
+edges. Stock driftwm does not have them yet; both are proposed upstream
+([#363](https://github.com/malbiruk/driftwm/pull/363) `snap`,
+[#364](https://github.com/malbiruk/driftwm/pull/364) `resize_on_border`) and already in the
+[Granitosaurus fork](https://github.com/Granitosaurus/driftwm). Until they land, unknown rule keys are
+an error on stock driftwm (the whole config is dropped), so leave the two lines out there. Without
+them stickers still work: they dock to one another when dragged close, and show a resize cursor at
+their edges. `preserve_aspect_ratio` is already in stock driftwm.
+
+The drop point is the pointer's spot when the menu opens, so aim first, then pick
+with the mouse or keyboard.
+
+## Staying put across restarts
+
+driftwm forgets widgets when it exits. The placed stickers are kept in
+`~/.local/state/driftwm-stickers/placed.json` (`DRIFTWM_STICKERS_STATE`).
+`restore` opens the ones that are missing, where they were; `watch` follows driftwm
+and saves each sticker's new spot after you move it. Both belong in `autostart`.
+A sticker is only forgotten by `remove`, never by logging out.
 
 Stickers are PNG or JPEG files in `~/.local/share/driftwm-stickers/` (override
 with `DRIFTWM_STICKERS_DIR`), plus the presets that ship with the package. A
@@ -46,8 +98,17 @@ The menu is [wofi](https://hg.sr.ht/~scoopta/wofi) with image previews. Set
 `DRIFTWM_STICKERS_MENU` to another dmenu-style command (`fuzzel --dmenu`,
 `rofi -dmenu`) to swap it; those show names without previews.
 
-Removing is not `mod+q`: a sticker is not a window, so it can't be focused. Point
-at it and use `remove`, or `remove --pick`.
+`remove`, `flip`, `grow` and `shrink` act on the sticker under the pointer. Where several overlap, that is
+the smallest one, and of equal size the newest. `remove --pick` chooses from a menu. A
+sticker is a window you can't focus, so `mod+q` does not remove it.
+
+Things to know about windows as stickers: a sticker appears in a fraction of a second (a big one a
+little longer), it takes clicks like any widget, and it is not animated. Each one is its own tiny
+process, about 1 MB of private memory however big it is shown (the window talks Wayland directly,
+with no toolkit, and hands the memory it used for decoding back after each redraw). Flip and
+resize are done by the running window itself, so they take well under 100 ms and never flash.
+A sticker is drawn at twice its size when it is small and the picture has the detail, and 1:1 when
+it is big, so a huge sticker costs the pixels you see.
 
 ## Install
 
@@ -60,13 +121,21 @@ driftwm-stickers.inputs.nixpkgs.follows = "nixpkgs";
 environment.systemPackages = [ inputs.driftwm-stickers.packages.${pkgs.system}.default ];
 ```
 
-Or without nix, copy `bin/driftwm-stickers` onto your `PATH` (needs `bash`, `jq`,
-`wofi`, `findutils`, `gawk`).
+Or without nix, copy `bin/driftwm-stickers` and the built `driftwm-sticker-window` onto your
+`PATH` (needs `bash`, `jq`, `wofi`, `findutils`, `gawk`, `setsid`); the window is
+`client/`, a Rust crate (`cargo build --release`).
 
 ## Develop
 
 ```
-bash tests/smoke.sh          # stubs driftwm and the menu; checks the calls made
+bash tests/smoke.sh          # stubs driftwm, the menu and the window; checks the calls and the registry
+(cd client && cargo test)    # the window: scaling, premultiplied alpha, flip
 python3 tools/make-presets.py   # regenerate presets/
 ```
 
+## Coming from the decal version
+
+The earlier version drew stickers in the compositor (`msg decal`). To carry the stickers you
+had placed over, run `python3 tools/import-decals.py` once (add `--dry-run` to look first). It
+reads driftwm's `decals.json`, converts each position, size and flip, and writes the registry
+that `restore` reads. It refuses to overwrite an existing registry and never touches the old file.

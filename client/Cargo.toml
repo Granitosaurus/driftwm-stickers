@@ -1,0 +1,20 @@
+[package]
+name = "driftwm-sticker-window"
+version = "0.2.0"
+edition = "2021"
+description = "Show one image as a borderless transparent Wayland window (a driftwm sticker)"
+license = "MIT"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+rustix = { version = "0.38", default-features = false, features = ["fs", "std", "event"] }
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
