@@ -1,4 +1,4 @@
-# driftwm-stickers WIP DO NOT USE
+# driftwm-stickers
 
 Drop image stickers onto your [driftwm](https://github.com/malbiruk/driftwm)
 canvas, as landmarks and anchor points for clusters of windows.
@@ -11,8 +11,9 @@ and you move it with the same mouse chord as a window (`mod+right` in the defaul
 config). This repo is the thin layer on top: a menu to choose a sticker, preset
 images, placement at the pointer, and keeping the stickers across restarts.
 
-It works with stock driftwm 0.22 or newer (`widget = "movable"`, `msg cursor`'s
-canvas position). It replaces the earlier version that used a compositor-drawn
+It works with stock driftwm, current `main`, with two small inconveniences (see
+[Known issues](#known-issues)). It needs `widget = "movable"`, `preserve_aspect_ratio` and
+`msg cursor`'s canvas position. It replaces the earlier version that used a compositor-drawn
 `msg decal`; upstream chose widgets over decals.
 
 ## Use
@@ -54,27 +55,17 @@ app_id = "org.driftwm.Sticker"
 widget = "movable"
 decoration = "none"
 opacity = 0
-snap = false                # needs a driftwm with this rule: stickers do not dock to each other
-resize_on_border = false    # needs it too: no edge cursors on a sticker (it is a picture)
 preserve_aspect_ratio = true  # a resize drag keeps the picture's proportions
+# Not in stock driftwm yet (see Known issues): an unknown key drops the whole config, so
+# uncomment these two only on a driftwm that has them.
+# snap = false              # stickers do not dock to each other
+# resize_on_border = false  # no edge cursors on a sticker (it is a picture)
 ```
 
 **Resizing by dragging** is the compositor's own window resize: whatever you bind `resize-window` to
 (`"mod+middle" = "resize-window"` in the default config; with a keyd that turns a key into a middle
 button, that key). The picture is redrawn as you drag, quickly while it moves and properly when you
-pause, and the new size is saved for the next login. With `resize_on_border = false` the edges show
-no resize cursor, so this binding is the way to resize by hand; `grow` and `shrink` are the keyboard
-way.
-
-`snap = false` stops stickers docking to each other while you drag them, which is what you want
-for pictures laid out by hand, and `resize_on_border = false` removes the resize cursors from their
-edges. Stock driftwm does not have them yet; both are proposed upstream
-([#363](https://github.com/malbiruk/driftwm/pull/363) `snap`,
-[#364](https://github.com/malbiruk/driftwm/pull/364) `resize_on_border`) and already in the
-[Granitosaurus fork](https://github.com/Granitosaurus/driftwm). Until they land, unknown rule keys are
-an error on stock driftwm (the whole config is dropped), so leave the two lines out there. Without
-them stickers still work: they dock to one another when dragged close, and show a resize cursor at
-their edges. `preserve_aspect_ratio` is already in stock driftwm.
+pause, and the new size is saved for the next login. `grow` and `shrink` are the keyboard way.
 
 The drop point is the pointer's spot when the menu opens, so aim first, then pick
 with the mouse or keyboard.
@@ -94,7 +85,11 @@ levels down, and become part of the name (`work/rocket`). Every sticker is sized
 so its longest side is 256 canvas units (`DRIFTWM_STICKERS_SIZE`), whatever the
 file's own size.
 
-The menu is [wofi](https://hg.sr.ht/~scoopta/wofi) with image previews. Set
+The menu is [wofi](https://hg.sr.ht/~scoopta/wofi) with image previews. wofi decodes every image
+each time it opens, so the menu shows 128px thumbnails cached in
+`~/.cache/driftwm-stickers/thumbs/` (`DRIFTWM_STICKERS_THUMB` sets the size; needs ImageMagick). The
+first open after adding stickers makes the missing ones, a few seconds for a big folder; after that
+it is instant, and an edited sticker gets a fresh thumbnail. Set
 `DRIFTWM_STICKERS_MENU` to another dmenu-style command (`fuzzel --dmenu`,
 `rofi -dmenu`) to swap it; those show names without previews.
 
@@ -109,6 +104,22 @@ with no toolkit, and hands the memory it used for decoding back after each redra
 resize are done by the running window itself, so they take well under 100 ms and never flash.
 A sticker is drawn at twice its size when it is small and the picture has the detail, and 1:1 when
 it is big, so a huge sticker costs the pixels you see.
+
+## Known issues
+
+Two window rules make stickers behave better, and stock driftwm does not have them yet. Both are
+proposed upstream as draft pull requests and are in the
+[Granitosaurus fork](https://github.com/Granitosaurus/driftwm):
+
+- `snap = false` ([#363](https://github.com/malbiruk/driftwm/pull/363)): without it, a sticker docks
+  to other stickers and widgets when you drag it close to one.
+- `resize_on_border = false` ([#364](https://github.com/malbiruk/driftwm/pull/364)): without it, a
+  sticker shows resize cursors at its edges and has an invisible resize margin. The `resize-window`
+  binding resizes it either way.
+
+Everything else works on stock driftwm. Keep the two lines out of your config until your driftwm has
+them: it rejects unknown rule keys and drops the whole config (`driftwm --check-config --config FILE`
+tells you before you reload).
 
 ## Install
 
