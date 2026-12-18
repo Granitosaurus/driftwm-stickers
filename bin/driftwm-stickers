@@ -75,6 +75,23 @@ load_stickers() {
   done < <(dirs)
 }
 
+# thumb FILE: prints the path of a small cached copy of FILE for the menu. wofi decodes and rescales
+# every image on each open, which is slow for big stickers; a 128px copy is instant. The cache is
+# keyed by path+size+mtime, so an edited sticker gets a fresh thumbnail. Falls back to FILE itself.
+THUMB_DIR=${XDG_CACHE_HOME:-$HOME/.cache}/driftwm-stickers/thumbs
+THUMB_SIZE=${DRIFTWM_STICKERS_THUMB:-128}
+thumb() {
+  local file=$1 key out
+  key=$(stat -Lc '%n %s %Y' "$file" | md5sum | cut -d' ' -f1)
+  out=$THUMB_DIR/$key.png
+  if [ ! -s "$out" ]; then
+    mkdir -p "$THUMB_DIR"
+    magick "$file[0]" -thumbnail "${THUMB_SIZE}x${THUMB_SIZE}>" -strip "$out.$$" 2>/dev/null &&
+      mv "$out.$$" "$out" || { rm -f "$out.$$"; echo "$file"; return; }
+  fi
+  echo "$out"
+}
+
 # menu PROMPT < lines "name<TAB>image-path"; prints the chosen name, or nothing
 # when the menu is dismissed.
 menu() {
@@ -82,7 +99,14 @@ menu() {
   if [ -n "${DRIFTWM_STICKERS_MENU:-}" ]; then
     choice=$(cut -f1 | $DRIFTWM_STICKERS_MENU) || true
   else
-    choice=$(awk -F'\t' '{ printf "img:%s:text:%s\n", $2, $1 }' |
+    # Thumbnails missing from the cache are made in parallel; the rest is a stat each.
+    local rows name path
+    rows=$(cat)
+    export -f thumb; export THUMB_DIR THUMB_SIZE
+    printf '%s\n' "$rows" | cut -f2 | xargs -d '\n' -P "$(nproc)" -n 1 bash -c 'thumb "$1" >/dev/null' _ || true
+    choice=$(while IFS=$'\t' read -r name path; do
+        printf 'img:%s:text:%s\n' "$(thumb "$path")" "$name"
+      done <<<"$rows" |
       wofi --dmenu --allow-images --prompt "$prompt" --cache-file /dev/null) || true
     # wofi may hand back the whole `img:...:text:name` line.
     choice=${choice##*text:}

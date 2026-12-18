@@ -35,7 +35,7 @@
               patchShebangs $out/bin/driftwm-stickers
               # The window goes last on PATH so tests can stub it.
               wrapProgram $out/bin/driftwm-stickers \
-                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wofi pkgs.jq pkgs.findutils pkgs.coreutils pkgs.gawk pkgs.util-linux ]} \
+                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.wofi pkgs.imagemagick pkgs.jq pkgs.findutils pkgs.coreutils pkgs.gawk pkgs.util-linux ]} \
                 --suffix PATH : ${sticker-window}/bin \
                 --set-default DRIFTWM_STICKERS_PRESETS $out/share/driftwm-stickers/presets
             '';
