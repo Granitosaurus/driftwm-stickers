@@ -68,10 +68,13 @@ way.
 
 `snap = false` stops stickers docking to each other while you drag them, which is what you want
 for pictures laid out by hand, and `resize_on_border = false` removes the resize cursors from their
-edges. Stock driftwm has neither rule yet (both are in the
-[Granitosaurus fork](https://github.com/Granitosaurus/driftwm), where unknown rule keys are
-otherwise an error, so leave them out on stock driftwm). Without them stickers still work: they
-dock to one another when dragged close, and show a resize cursor at their edges.
+edges. Stock driftwm does not have them yet; both are proposed upstream
+([#363](https://github.com/malbiruk/driftwm/pull/363) `snap`,
+[#364](https://github.com/malbiruk/driftwm/pull/364) `resize_on_border`) and already in the
+[Granitosaurus fork](https://github.com/Granitosaurus/driftwm). Until they land, unknown rule keys are
+an error on stock driftwm (the whole config is dropped), so leave the two lines out there. Without
+them stickers still work: they dock to one another when dragged close, and show a resize cursor at
+their edges. `preserve_aspect_ratio` is already in stock driftwm.
 
 The drop point is the pointer's spot when the menu opens, so aim first, then pick
 with the mouse or keyboard.
