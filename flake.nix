@@ -22,6 +22,14 @@
         in
         {
           inherit sticker-window;
+          # Static musl build of the window, for the release tarball (runs on any distro).
+          sticker-window-static = pkgs.pkgsStatic.rustPlatform.buildRustPackage {
+            pname = "driftwm-sticker-window";
+            version = "0.2.0";
+            src = ./client;
+            cargoLock.lockFile = ./client/Cargo.lock;
+            meta.mainProgram = "driftwm-sticker-window";
+          };
           default = pkgs.stdenvNoCC.mkDerivation {
             pname = "driftwm-stickers";
             version = "0.2.0";

@@ -132,9 +132,11 @@ driftwm-stickers.inputs.nixpkgs.follows = "nixpkgs";
 environment.systemPackages = [ inputs.driftwm-stickers.packages.${pkgs.system}.default ];
 ```
 
-Or without nix, copy `bin/driftwm-stickers` and the built `driftwm-sticker-window` onto your
-`PATH` (needs `bash`, `jq`, `wofi`, `findutils`, `gawk`, `setsid`); the window is
-`client/`, a Rust crate (`cargo build --release`).
+Or without nix, download `driftwm-stickers-<version>-x86_64-linux.tar.gz` from the
+[latest release](https://github.com/Granitosaurus/driftwm-stickers/releases/latest), unpack it and put
+its `bin/` on your `PATH`. The window in it is a static binary; you still need `bash`, `jq`, `wofi`,
+`imagemagick`, `findutils`, `gawk` and `setsid` (util-linux) from your distro. To build the window
+yourself it is `client/`, a Rust crate (`cargo build --release`).
 
 ## Develop
 
@@ -142,6 +144,7 @@ Or without nix, copy `bin/driftwm-stickers` and the built `driftwm-sticker-windo
 bash tests/smoke.sh          # stubs driftwm, the menu and the window; checks the calls and the registry
 (cd client && cargo test)    # the window: scaling, premultiplied alpha, flip
 python3 tools/make-presets.py   # regenerate presets/
+inv release 0.3.0            # bump versions, test, tag, push, GitHub release + tarball (see tasks.py)
 ```
 
 ## Coming from the decal version

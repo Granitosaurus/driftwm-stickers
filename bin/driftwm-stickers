@@ -36,7 +36,8 @@ set -euo pipefail
 APP_ID=org.driftwm.Sticker
 SIZE=${DRIFTWM_STICKERS_SIZE:-256}
 USER_DIR=${DRIFTWM_STICKERS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/driftwm-stickers}
-PRESET_DIR=${DRIFTWM_STICKERS_PRESETS:-}
+# Unset under nix (the wrapper sets it); in a release tarball the presets sit at ../share.
+PRESET_DIR=${DRIFTWM_STICKERS_PRESETS:-$(dirname "$(readlink -f "$0")")/../share/driftwm-stickers/presets}
 STATE_DIR=${DRIFTWM_STICKERS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/driftwm-stickers}
 REGISTRY=$STATE_DIR/placed.json
 # Seconds to wait for a sticker's window to show up before giving up on it.
