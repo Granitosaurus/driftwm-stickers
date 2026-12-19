@@ -28,8 +28,9 @@ def current_version():
 def test(c):
     """Smoke test the script and unit-test the window."""
     c.run("bash tests/smoke.sh")
-    with c.cd("client"):
-        c.run("cargo test")
+    # Through nix: buildRustPackage runs `cargo test` in its check phase, and a bare
+    # `cargo` needs a rustup default that not every machine has.
+    c.run("nix build .#sticker-window --no-link")
 
 
 @task
@@ -72,14 +73,23 @@ def release(c, version, dry_run=False):
     old = current_version()
     for f in VERSION_FILES:
         f.write_text(re.sub(rf'version = "{re.escape(old)}"', f'version = "{version}"', f.read_text()))
-    c.run("cargo update --offline --workspace --manifest-path client/Cargo.toml", warn=True, hide=True)
+    # Cargo.lock records the crate version too; sed it rather than needing cargo.
+    lock = ROOT / "client/Cargo.lock"
+    lock.write_text(re.sub(
+        rf'(name = "driftwm-sticker-window"\nversion = ")[^"]+', rf"\g<1>{version}", lock.read_text()))
     c.run("git add -A")  # flakes only see tracked files
-    test(c)
-    path = tarball(c)
+    try:
+        test(c)
+        path = tarball(c)
+    except BaseException:
+        dry_run = True  # a failed build must not leave the bump behind
+        raise
+    finally:
+        if dry_run:
+            print("reverting version bump")
+            c.run("git reset -q --hard")
     if dry_run:
-        print(f"dry run: built {path}; reverting version bump")
-        c.run("git checkout -- .")
-        c.run("git reset -q")
+        print(f"dry run: built {path}")
         return
     c.run(f'git commit -m "release {tag}"')
     c.run(f'git tag -a {tag} -m "{tag}"')
